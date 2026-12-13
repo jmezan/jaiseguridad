@@ -537,7 +537,7 @@ body.modoTec .app,body.modoTec .tabbar,body.modoTec .sheet{display:none!importan
       <button class="pri" type="submit">${t}</button>
       ${modo==="entrar"&&conPasskey()?`<button type="button" id="lgBio" class="lgBio">Ingresar con ${nombreBio()}</button>`:""}
       <div class="lgLinks">
-        ${modo==="entrar"?`<a href="#" data-m="olvido">Olvidé mi contraseña</a><a href="#" data-m="registro">Soy instalador y me invitaron</a>`:""}
+        ${modo==="entrar"?`<a href="#" data-m="olvido">Olvidé mi contraseña</a><a href="#" data-m="registro">Me invitaron: crear mi cuenta</a>`:""}
         ${modo==="registro"||modo==="olvido"?`<a href="#" data-m="entrar">Ya tengo cuenta: ingresar</a>`:""}
       </div></form>`;
     el.querySelectorAll("[data-m]").forEach(a=>a.onclick=e=>{ e.preventDefault(); pantallaLogin(a.dataset.m); });
@@ -680,7 +680,9 @@ async function initDb(){
   if(!db){ clearTimeout(timer); setBanner("bad","No se pudo conectar con la base de datos. Revisá tu conexión y recargá la página."); return; }
   // quien no es dueño ni editor entra en modo instalador: solo ve sus órdenes de trabajo
   try{ const ce=user&&user.canEdit?await user.canEdit():true; S.esDueno=ce!==false; }catch(e){}
-  if(!S.esDueno){ clearTimeout(timer); setBanner(null); return initTecnico(db,user); }
+  if(!S.esDueno){ clearTimeout(timer); setBanner(null);
+    try{ const {data:pv}=await window.__sb.rpc("mi_proveedor"); if(pv) return initProveedor(pv); }catch(_){}
+    return initTecnico(db,user); }
   const onErr = e => { clearTimeout(timer); setBanner("bad","Se perdió la conexión con la base de datos. Recargá la página."); console.error(e); };
   const firstLoad = new Set();
   const mark = (k,snap) => { if(!snap.metadata.fromCache){ firstLoad.add(k); if(firstLoad.size>=8 && !S.ready){ S.ready=true; clearTimeout(timer); setBanner(null); flushPending(); } } };
@@ -910,6 +912,7 @@ function view(){ const h=location.hash.slice(1); return VIEWS.includes(h)?h:"ini
 window.addEventListener("hashchange",()=>render());
 function refrescarHilo(){ const mm=document.querySelector("#modalRoot .modal"); if(mm&&mm._drawCom) try{ mm._drawCom(); }catch(_){} }
 function render(){ setTimeout(refrescarHilo,0);
+  if(S.modoProv){ renderProv(); return; }
   if(S.modoTec){ renderTec(); return; }
   const v=view();
   VIEWS.forEach(x=>$("#v-"+x).classList.toggle("hide",x!==v));
@@ -1107,8 +1110,15 @@ function rAdmin(el){
     <div class="tile alert"><span class="k">A cobrar</span><span class="v">${money(deuda)}</span><span class="s">${deudores.length} cliente${deudores.length===1?"":"s"} con saldo</span></div>
     <div class="tile ok"><span class="k">Ventas de ${esc(MESES[Number(act.k.slice(5))-1])}</span><span class="v">${money(tot(act))}</span><span class="s">Pedidos ${money(act.ventas)} · Servicios ${money(act.serv)}${dif!=null?` · <b style="color:${dif>=0?"var(--good)":"var(--bad)"}">${dif>=0?"▲":"▼"} ${Math.abs(dif)}%</b> vs. mes anterior`:""}</span></div>
     <div class="tile inf"><span class="k">Cobrado en ${esc(MESES[Number(act.k.slice(5))-1])}</span><span class="v">${money(act.cobrado)}</span><span class="s">Pagos registrados en las cuentas</span></div>
-    <div class="tile acc"><span class="k">Gastos de trabajos del mes</span><span class="v">${money(act.gastos)}</span><span class="s">${act.nServ} trabajo${act.nServ===1?"":"s"} realizado${act.nServ===1?"":"s"}</span></div>
   </div>
+  ${(()=>{ const delMes=S.agenda.filter(t=>t.estado==="realizado"&&mesDe(t.fecha)===act.k); const cob=delMes.reduce((x,t)=>x+(Number(t.cobrado)||0),0), gas=delMes.reduce((x,t)=>x+agGastos(t),0);
+    return `<div class="panel"><div class="spread"><h2>Trabajos de la agenda · ${esc(nombreMes(act.k))}</h2><a href="#agenda"><button class="sm">Ver agenda</button></a></div>
+    <div class="grid g4" style="gap:10px;margin-top:8px">
+      <div class="tile inf"><span class="k">Trabajos realizados</span><span class="v">${delMes.length}</span><span class="s">${S.agenda.filter(agAbierto).length} pendientes en agenda</span></div>
+      <div class="tile ok"><span class="k">Cobrado en trabajos</span><span class="v">${money(cob)}</span><span class="s">Lo cobrado en los trabajos realizados</span></div>
+      <div class="tile acc"><span class="k">Gastos de trabajos</span><span class="v">${money(gas)}</span><span class="s">Materiales, viáticos y mano de obra</span></div>
+      <div class="tile ${cob-gas<0?"alert":"ok"}"><span class="k">Ganancia de trabajos</span><span class="v">${money(cob-gas)}</span><span class="s">Cobrado − gastos</span></div>
+    </div></div>`; })()}
   <div class="panel"><h2>Historial de ventas por mes</h2>
     <div class="admBars">${meses.slice().reverse().map(x=>`<div class="admBar" title="${esc(nombreMes(x.k))}: ${esc(money(tot(x)))}"><span class="admV">${tot(x)?esc(money(tot(x)).replace(/\s/g," ")):""}</span><div class="admB" style="height:${Math.max(2,Math.round(tot(x)/max*100))}%"></div><span class="admK">${esc(MESES[Number(x.k.slice(5))-1].slice(0,3))} ${esc(x.k.slice(2,4))}</span></div>`).join("")}</div>
     <div class="tbl-wrap cards"><table><thead><tr><th>Mes</th><th class="r">Pedidos</th><th class="r">Servicios</th><th class="r">Total vendido</th><th class="r">Cobrado</th><th class="r">Gastos trabajos</th></tr></thead><tbody>
@@ -1552,7 +1562,7 @@ async function vincularXubio(){
 function rCotizaciones(el){
   precargarPdf();
   const act=cotActivas(), nArch=cotArchivadas().length;
-  el.innerHTML=`<div class="head"><div><h1>Cotizaciones</h1><div class="muted">Pendientes, enviadas y aceptadas. Las rechazadas y vencidas pasan solas al <a href="#archivo">archivo</a>.</div></div><div class="row"><button id="cxBtn" title="Excel exportado del listado de presupuestos de Xubio">Importar de Xubio (Excel)</button><input type="file" id="cxFile" accept=".xlsx,.xls,.csv" class="hide"><a href="#archivo"><button>Archivo (${nArch})</button></a><a href="#cotizador"><button class="pri">Nueva cotización</button></a></div></div>
+  el.innerHTML=`<div class="head"><div><h1>Cotizaciones</h1><div class="muted">Pendientes, enviadas y aceptadas. Las rechazadas y vencidas pasan solas al <a href="#archivo">archivo</a>.</div></div><div class="row"><button id="cxBtn" class="hide" title="Excel exportado del listado de presupuestos de Xubio">Importar de Xubio (Excel)</button><input type="file" id="cxFile" accept=".xlsx,.xls,.csv" class="hide"><a href="#archivo"><button>Archivo (${nArch})</button></a><a href="#cotizador"><button class="pri">Nueva cotización</button></a></div></div>
   ${bannerCambios()}
   <div class="panel">${act.length?tablaCot(act):`<div class="empty">${S.cotiz.length?"No hay cotizaciones activas.":"Todavía no hay cotizaciones guardadas."}</div>`}</div>`;
   bindCotTable(el);
@@ -1832,9 +1842,9 @@ function rPedidos(el){
   const f=el.dataset.f||"activos";
   const arr=S.pedidos.filter(p=>f==="todos"||(f==="activos"?(p.estado==="pendiente"||p.estado==="preparando"):p.estado===f));
   el.innerHTML=`<div class="head"><h1>Pedidos</h1><div class="row"><button class="pri" id="btnVD">+ Venta directa</button>${[["activos","En curso"],["entregado","Entregados"],["cancelado","Cancelados"],["todos","Todos"]].map(([k,l])=>`<button class="sm ${k===f?"dark":""}" data-f="${k}">${l}</button>`).join("")}</div></div>
-  <div class="panel">${arr.length?`<div class="tbl-wrap cards"><table><thead><tr><th>N°</th><th>Fecha</th><th>Cliente</th><th>Items</th><th>Estado</th><th class="r">Total</th><th class="r">Saldo cliente</th><th>Gastos y ganancia</th><th>Proveedor</th></tr></thead><tbody>${arr.map(p=>{ const s=saldoCliente(p.clienteId); return `<tr>
+  <div class="panel">${arr.length?`<div class="tbl-wrap cards"><table><thead><tr><th>N°</th><th>Fecha</th><th>Cliente</th><th>Detalle</th><th>Estado</th><th class="r">Total</th><th class="r">Saldo cliente</th><th>Gastos y ganancia</th><th>Proveedor</th></tr></thead><tbody>${arr.map(p=>{ const s=saldoCliente(p.clienteId); return `<tr>
     <td class="mono">${pedNum(p.numero)}${p.origen==="directa"?`<div><span class="pill p-info" style="font-family:var(--body)">Venta directa</span></div>`:""}</td><td class="num">${fdate(p.fecha)}</td><td><a href="#clientes" data-cli="${esc(p.clienteId)}">${esc(cliNombre(p.clienteId))}</a></td>
-    <td class="muted" style="font-size:13px">${(p.items||[]).map(i=>i.cant+"× "+esc(i.codigo)).join(", ").slice(0,120)}</td>
+    <td data-l="Detalle"><button class="sm" data-pdet="${esc(p.id)}">Ver detalle${(p.items||[]).length?" ("+(p.items||[]).length+")":""}</button></td>
     <td><select data-pest="${esc(p.id)}" aria-label="Estado">${Object.entries(ESTADOS_PED).map(([k,v])=>`<option value="${k}" ${k===p.estado?"selected":""}>${v[0]}</option>`).join("")}</select></td>
     <td class="r num">${money(p.total)}</td><td class="r num ${s>0.5?"saldo-pos":""}">${money(s)}</td>
     <td style="white-space:nowrap">${(()=>{ const r=resultadoPed(p); return `<button class="sm" data-gas="${esc(p.id)}">Gastos${r.gastos?" "+money(r.gastos):""}</button><div class="muted" style="font-size:12.5px;margin-top:3px">Ganancia <b style="color:${r.ganancia<0?"var(--bad)":"var(--good)"}">${money(r.ganancia)}</b>${p.total>0?` (${Math.round(r.ganancia/p.total*100)}%)`:""}</div>`; })()}</td>
@@ -1843,6 +1853,7 @@ function rPedidos(el){
   marcarEnviado(el);
   $("#btnVD",el).onclick=()=>modalVentaDirecta();
   el.querySelectorAll("[data-gas]").forEach(b=>b.onclick=()=>modalGastos(b.dataset.gas));
+  el.querySelectorAll("[data-pdet]").forEach(b=>b.onclick=()=>modalDetallePedido(b.dataset.pdet));
   el.querySelectorAll("[data-cli]").forEach(a=>a.onclick=()=>{S.selCliente=a.dataset.cli; S.clienteTab="pedidos";});
   el.querySelectorAll("[data-pest]").forEach(s=>s.onchange=async e=>{
     const p=S.pedidos.find(x=>x.id===s.dataset.pest); const nuevo=e.target.value;
@@ -1862,6 +1873,24 @@ function rPedidos(el){
   });
 }
 
+// ventana con todo el detalle de un pedido
+function modalDetallePedido(id){
+  const p=S.pedidos.find(x=>x.id===id); if(!p) return;
+  const cot=p.cotizacionId?S.cotiz.find(c=>c.id===p.cotizacionId):null;
+  const cobrado=S.movs.filter(m=>m.pedidoId===p.id&&m.tipo==="pago"&&!m.anulacion).reduce((a,m)=>a+(Number(m.importe)||0),0);
+  const its=p.items||[]; const ks=provsDe(p); const rec=p.recibidos||{};
+  modal(`<h2>Pedido ${pedNum(p.numero)}</h2>
+    <div class="row" style="gap:6px 14px;font-size:14px"><span>📅 ${fdate(p.fecha)}</span><span>👤 <b>${esc(cliNombre(p.clienteId))}</b></span>${pillPed(p.estado)}${cot?`<span class="muted">Cotización ${esc(cotN(cot))}</span>`:""}${p.origen==="directa"?`<span class="pill p-info">Venta directa</span>`:""}</div>
+    ${its.length?`<div class="tbl-wrap cards"><table><thead><tr><th class="r">Cant.</th><th>Producto</th><th class="r">P. unit.</th><th class="r">Subtotal</th></tr></thead><tbody>${its.map(i=>`<tr><td class="r num" data-l="Cant.">${esc(String(i.cant))}</td><td data-l="Producto"><b>${esc(i.codigo||"")}</b>${i.marca?` <span class="muted" style="font-size:12px">${esc(i.marca)}</span>`:""}<div class="muted" style="font-size:12.5px">${esc(String(i.desc||"").slice(0,140))}</div></td><td class="r num" data-l="P. unit.">${money(i.precio)}</td><td class="r num" data-l="Subtotal">${money((Number(i.precio)||0)*(Number(i.cant)||0))}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">Este pedido no tiene productos cargados.</div>`}
+    <div class="grid g4" style="gap:8px"><div class="tile acc"><span class="k">Total</span><span class="v" style="font-size:20px">${money(p.total)}</span></div><div class="tile ok"><span class="k">Cobrado</span><span class="v" style="font-size:20px">${money(cobrado)}</span></div><div class="tile ${p.total-cobrado>0.5?"alert":"ok"}"><span class="k">Falta cobrar</span><span class="v" style="font-size:20px">${money(Math.max(0,p.total-cobrado))}</span></div></div>
+    ${ks.length?`<div class="panel" style="display:flex;flex-direction:column;gap:8px"><h3>Proveedores</h3>${ks.map(k=>`<div class="spread" style="gap:8px;flex-wrap:wrap"><span><b>${esc(PROVS[k].nombre())}</b> · ${PROVS[k].items(p).length} producto${PROVS[k].items(p).length===1?"":"s"}${p[PROVS[k].campo]?` · <span class="pill p-good">Pedido ${fdate(p[PROVS[k].campo])}</span>`:` · <span class="pill p-warn">Sin pedir</span>`}</span>
+      <label class="row" style="gap:6px;font-size:14px;cursor:pointer"><input type="checkbox" data-rec="${k}" ${rec[k]?"checked":""} style="width:auto"> Mercadería recibida${rec[k]?` (${fdate(rec[k])})`:""}</label></div>`).join("")}
+      <div class="muted" style="font-size:12px">«Mercadería recibida» es lo que ve el proveedor en su acceso como entregado.</div></div>`:""}
+    ${p.notas?`<div class="banner info">📝 ${esc(p.notas)}</div>`:""}
+    <div class="row" style="justify-content:flex-end"><button class="pri" data-close>Cerrar</button></div>`,
+  m=>{ m.querySelectorAll("[data-rec]").forEach(cb=>cb.onchange=async()=>{ const r={...(p.recibidos||{})}; if(cb.checked) r[cb.dataset.rec]=new Date().toISOString(); else delete r[cb.dataset.rec];
+      if(await write(()=>S.db.doc("pedidos/"+p.id).update({recibidos:r}),cb.checked?"Marcado como recibido":"Marcado como pendiente de entrega")) p.recibidos=r; }); },720);
+}
 /* ---------- Clientes ---------- */
 function modalCliente(c,after){
   c=c||{};
@@ -1890,7 +1919,7 @@ function rClientes(el){
   const sald={}; S.clientes.forEach(c=>sald[c.id]=saldoCliente(c.id));
   const list=S.clientes.filter(c=>!q||norm(c.nombre+" "+c.cuit+" "+c.telefono).includes(q)).sort((a,b)=>{ const da=sald[a.id]>0.5, db=sald[b.id]>0.5; if(da!==db) return da?-1:1; if(da&&db) return sald[b.id]-sald[a.id]; return String(a.nombre||"").localeCompare(String(b.nombre||"")); });
   const deben=list.filter(c=>sald[c.id]>0.5);
-  el.innerHTML=`<div class="head"><h1>Clientes</h1><div class="row"><button id="btnXubio" class="nomovil" title="Excel exportado del listado de clientes de Xubio">Importar desde Xubio (Excel)</button><input type="file" id="fXubio" accept=".xlsx,.xls,.csv" class="hide"><button class="pri" id="btnNew">Nuevo cliente</button></div></div>
+  el.innerHTML=`<div class="head"><h1>Clientes</h1><div class="row"><button id="btnXubio" class="hide" title="Excel exportado del listado de clientes de Xubio">Importar desde Xubio (Excel)</button><input type="file" id="fXubio" accept=".xlsx,.xls,.csv" class="hide"><button class="pri" id="btnNew">Nuevo cliente</button></div></div>
   <div class="grid split" style="grid-template-columns:minmax(240px,320px) minmax(0,1fr);align-items:start">
     <div class="panel"><input id="cliQ" type="search" placeholder="Buscar cliente…" value="${esc(el.dataset.q||"")}" style="width:100%;margin-bottom:8px">
       ${esMovil()&&!q&&!deben.length?`<div class="muted" style="font-size:13px;padding:4px 2px">Escribí el nombre, CUIT o teléfono para buscar entre tus ${S.clientes.length} clientes.</div>`:list.length?`${esMovil()&&!q?`<div class="muted" style="font-size:13px;padding:4px 2px">Clientes con saldo. Para ver otro, buscalo arriba.</div>`:""}<table><tbody>${(esMovil()&&!q?deben:list.slice(0,esMovil()?30:list.length)).map((c,i,arr)=>{ const s=sald[c.id]; return `<tr class="click" data-id="${esc(c.id)}" ${c.id===S.selCliente?'style="background:var(--accent-soft)"':""}><td>${esc(c.nombre)}<div class="muted" style="font-size:12.5px">${esc(c.telefono||c.cuit||"")}</div></td><td class="r num ${s>0.5?"saldo-pos":s<-0.5?"saldo-neg":"muted"}">${money(s)}</td></tr>${s>0.5&&!(arr[i+1]&&sald[arr[i+1].id]>0.5)&&arr[i+1]?`<tr><td colspan="2" class="muted" style="font-size:12px;padding-top:12px;text-transform:uppercase;letter-spacing:.05em">Sin saldo</td></tr>`:""}`; }).join("")}</tbody></table>`:`<div class="empty">${S.clientes.length?"Sin resultados.":"Todavía no cargaste clientes."}</div>`}
@@ -1911,18 +1940,78 @@ function cuentaTabla(movs){
     <td class="r num">${m.tipo==="cargo"?money(m.importe):""}</td><td class="r num" style="color:var(--good)">${m.tipo==="pago"?money(m.importe):""}</td>
     <td class="r num ${m.run>0.5?"saldo-pos":""}">${money(m.run)}</td><td>${m.pedidoId||m.servicioId?"":`<button class="ghost sm" data-delmov="${esc(m.id)}" aria-label="Borrar movimiento">✕</button>`}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">Sin movimientos.</div>`;
 }
+// arma el PDF de la cuenta corriente del cliente
+async function pdfCuenta(c){
+  await precargarPdf();
+  const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4"}); const W=210;
+  let run=0; const movs=S.movs.filter(m=>m.clienteId===c.id).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha))).map(m=>{ const d=m.tipo==="cargo"?Number(m.importe)||0:0, h=m.tipo==="pago"?Number(m.importe)||0:0; run+=d-h; return {...m,d,h,run}; });
+  const s=run;
+  doc.addImage(LOGO,"JPEG",12,7,64,15);
+  doc.setTextColor(90,95,105); doc.setFont("helvetica","normal"); doc.setFontSize(8.5); doc.text([S.cfg.telefono,S.cfg.email].filter(Boolean).join("  ·  ")||"Sistemas de seguridad electrónica",14,27);
+  doc.setTextColor(52,71,140); doc.setFont("helvetica","bold"); doc.setFontSize(13); doc.text("CUENTA CORRIENTE",W-14,14,{align:"right"});
+  doc.setTextColor(90,95,105); doc.setFont("helvetica","normal"); doc.setFontSize(9); doc.text("Al "+fdate(new Date()),W-14,21,{align:"right"});
+  doc.setDrawColor(31,120,200); doc.setLineWidth(0.8); doc.line(14,31,W-14,31);
+  doc.setTextColor(20,27,45); doc.setFontSize(10); let y=40;
+  doc.setFont("helvetica","bold"); doc.text("Cliente",14,y); doc.setFont("helvetica","normal");
+  const cl=[c.nombre||"—",[c.cuit?"CUIT/DNI: "+c.cuit:"",c.condIva||""].filter(Boolean).join("  ·  "),[c.direccion,c.localidad].filter(Boolean).join(", ")].filter(Boolean);
+  doc.text(cl,14,y+5);
+  // recuadro con el saldo
+  doc.setFillColor(s>0.5?253:236,s>0.5?236:248,s>0.5?236:240); doc.roundedRect(W-74,36,60,20,2,2,"F");
+  doc.setFontSize(8.5); doc.setTextColor(90,95,105); doc.text(s>0.5?"SALDO A PAGAR":s<-0.5?"SALDO A SU FAVOR":"CUENTA AL DÍA",W-44,42,{align:"center"});
+  doc.setFont("helvetica","bold"); doc.setFontSize(15); doc.setTextColor(s>0.5?185:22,s>0.5?28:120,s>0.5?28:60); doc.text(money(Math.abs(s)),W-44,51,{align:"center"});
+  y=Math.max(y+5+cl.length*4.5+6,62);
+  doc.autoTable({startY:y,head:[["Fecha","Concepto","Debe","Haber","Saldo"]],
+    body:movs.map(m=>[fdate(m.fecha),String(m.concepto||(m.tipo==="pago"?"Pago":"Cargo"))+(m.medio?" ("+m.medio+")":""),m.d?money(m.d):"",m.h?money(m.h):"",money(m.run)]),
+    styles:{fontSize:9,cellPadding:2.2},headStyles:{fillColor:[52,71,140],textColor:[255,255,255]},
+    columnStyles:{0:{cellWidth:22},2:{halign:"right",cellWidth:28},3:{halign:"right",cellWidth:28},4:{halign:"right",cellWidth:30,fontStyle:"bold"}},
+    alternateRowStyles:{fillColor:[245,247,251]}});
+  y=doc.lastAutoTable.finalY+8; doc.setTextColor(20,27,45);
+  doc.setFont("helvetica","bold"); doc.setFontSize(12); doc.text((s>0.5?"Saldo a pagar: ":s<-0.5?"Saldo a su favor: ":"Saldo: ")+money(Math.abs(s)),W-14,y,{align:"right"});
+  doc.setFont("helvetica","normal"); doc.setFontSize(8.5); doc.setTextColor(90,95,105);
+  doc.text("Ante cualquier diferencia, no dude en consultarnos. ¡Gracias por confiar en "+(S.cfg.empresa||"JAI Seguridad")+"!",14,y+10);
+  return {blob:doc.output("blob"),saldo:s,archivo:("Cuenta corriente "+(c.nombre||"")).replace(/[\\/:*?"<>|]/g,"").trim()+".pdf"};
+}
+function modalCuentaPdf(c){
+  const s=saldoCliente(c.id);
+  const msg=`Hola${c.nombre?" "+c.nombre.split(" ")[0]:""}! Te mandamos el resumen de tu cuenta corriente con ${S.cfg.empresa||"JAI Seguridad"} al ${fdate(new Date())}.\n${s>0.5?"Saldo a pagar: *"+money(s)+"*":s<-0.5?"Saldo a tu favor: *"+money(-s)+"*":"Tu cuenta está al día ✅"}\n\nCualquier consulta, escribinos. ¡Gracias!`;
+  modal(`<h2>Cuenta corriente · ${esc(c.nombre)}</h2>
+    <div class="banner ${s>0.5?"warn":"info"}">${s>0.5?"Saldo a pagar: <b>"+money(s)+"</b>":s<-0.5?"Saldo a favor del cliente: <b>"+money(-s)+"</b>":"Cuenta al día"}</div>
+    <p class="muted" style="margin:0;font-size:13.5px">Se arma un PDF con todos los movimientos y el saldo, con tu logo.</p>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="pri" id="ccShare">📲 Enviar por WhatsApp</button>
+      <button id="ccDown">⬇️ Descargar PDF</button>
+      ${c.email?`<button id="ccMail">✉️ Enviar por email a ${esc(c.email)}</button>`:""}
+    </div>
+    <div class="muted" style="font-size:12.5px">En el celular se abre el menú para compartir: elegí WhatsApp y el contacto. En la compu se descarga el PDF y se abre WhatsApp con el mensaje para que adjuntes el archivo.</div>`,
+  m=>{
+    let listo=null; const armar=()=>listo||(listo=pdfCuenta(c));
+    armar().catch(()=>{ listo=null; });   // se prepara mientras elegís
+    const bajar=(blob,archivo)=>{ const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=archivo; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },2000); };
+    $("#ccShare",m).onclick=async()=>{ const b=$("#ccShare",m); b.disabled=true; b.textContent="Preparando…";
+      try{ const r=await armar(); const f=new File([r.blob],r.archivo,{type:"application/pdf"});
+        if(navigator.canShare&&navigator.canShare({files:[f]})){ try{ await navigator.share({files:[f],text:msg}); }catch(e){ if(e&&e.name!=="AbortError") throw e; } }
+        else { bajar(r.blob,r.archivo); const tel=waNum(c.telefono); window.open("https://wa.me/"+(tel||"")+"?text="+encodeURIComponent(msg),"_blank"); toast("PDF descargado: adjuntalo en el chat de WhatsApp."); }
+      }catch(e){ console.error(e); toast("No se pudo armar el PDF: "+(e.message||e)); }
+      b.disabled=false; b.textContent="📲 Enviar por WhatsApp"; };
+    $("#ccDown",m).onclick=async()=>{ try{ const r=await armar(); bajar(r.blob,r.archivo); toast("PDF descargado"); }catch(e){ toast("No se pudo armar el PDF: "+(e.message||e)); } };
+    if($("#ccMail",m)) $("#ccMail",m).onclick=async()=>{ const b=$("#ccMail",m); b.disabled=true; b.textContent="Enviando…";
+      try{ const r=await armar(); await enviarMail({to:c.email,subject:"Cuenta corriente · "+(S.cfg.empresa||"JAI Seguridad"),text:msg.replace(/\*/g,""),attachments:[{filename:r.archivo,contentBase64:await blobB64(r.blob),contentType:"application/pdf"}]}); toast("Email enviado a "+c.email); closeModal(); }
+      catch(e){ toast("No se pudo enviar: "+(e.message||e)); b.disabled=false; b.textContent="✉️ Enviar por email a "+c.email; } };
+  },460);
+}
 function detalleCliente(c){
   const s=saldoCliente(c.id); const tab=S.clienteTab;
   const cots=S.cotiz.filter(x=>x.clienteId===c.id), peds=S.pedidos.filter(x=>x.clienteId===c.id), movs=S.movs.filter(x=>x.clienteId===c.id);
-  return `<div class="spread"><div><h2>${esc(c.nombre)}</h2><div class="muted" style="font-size:13.5px">${[c.cuit&&"CUIT/DNI "+esc(c.cuit),esc(c.condIva),esc(c.telefono),esc(c.email),esc([c.direccion,c.localidad].filter(Boolean).join(", "))].filter(Boolean).join(" · ")||"Sin datos de contacto"}</div>${c.origen==="xubio"?`<span class="pill p-mut" style="margin-top:4px">Importado de Xubio</span>`:""}</div>
+  return `<div class="spread"><div><h2>${esc(c.nombre)}</h2><div class="muted" style="font-size:13.5px">${[c.cuit&&"CUIT/DNI "+esc(c.cuit),esc(c.condIva),esc(c.telefono),esc(c.email),esc([c.direccion,c.localidad].filter(Boolean).join(", "))].filter(Boolean).join(" · ")||"Sin datos de contacto"}</div></div>
     <div style="text-align:right"><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.05em;font-weight:600">Saldo</div><div class="num ${s>0.5?"saldo-pos":s<-0.5?"saldo-neg":""}" style="font:800 24px var(--display)">${money(s)}</div><div class="muted" style="font-size:12px">${s>0.5?"nos debe":s<-0.5?"a favor del cliente":"al día"}</div></div></div>
-  <div class="row" style="margin:12px 0"><button class="pri sm" id="dPago">Registrar pago</button><button class="sm" id="dCargo">Cargo manual</button><button class="sm" id="dCot">Nueva cotización</button><button class="sm ghost" id="dEdit">Editar datos</button></div>
+  <div class="row" style="margin:12px 0"><button class="pri sm" id="dPago">Registrar pago</button><button class="sm" id="dCargo">Cargo manual</button><button class="sm" id="dCot">Nueva cotización</button><button class="sm" id="dPdfCC" title="PDF con la cuenta corriente para mandarle al cliente">📄 PDF cuenta corriente</button><button class="sm ghost" id="dEdit">Editar datos</button></div>
   <div class="tabs">${[["cuenta","Cuenta corriente ("+movs.length+")"],["pedidos","Pedidos ("+peds.length+")"],["cotiz","Cotizaciones ("+cots.length+")"]].map(([k,l])=>`<button data-tab="${k}" class="${k===tab?"on":""}">${l}</button>`).join("")}</div>
   ${tab==="cuenta"?cuentaTabla(movs):tab==="pedidos"?(peds.length?`<div class="tbl-wrap"><table><thead><tr><th>N°</th><th>Fecha</th><th>Estado</th><th class="r">Total</th></tr></thead><tbody>${peds.map(p=>`<tr><td class="mono">${pedNum(p.numero)}</td><td class="num">${fdate(p.fecha)}</td><td>${pillPed(p.estado)}</td><td class="r num">${money(p.total)}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">Sin pedidos.</div>`):(cots.length?tablaCot(cots):`<div class="empty">Sin cotizaciones.</div>`)}
   ${c.notas?`<p class="muted" style="font-size:13.5px;margin-top:12px">Notas: ${esc(c.notas)}</p>`:""}`;
 }
 function bindDetalle(el,c){
   el.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{S.clienteTab=b.dataset.tab; render();});
+  $("#dPdfCC",el)&&($("#dPdfCC",el).onclick=()=>modalCuentaPdf(c));
   $("#dPago",el).onclick=()=>modalMov(c,"pago"); $("#dCargo",el).onclick=()=>modalMov(c,"cargo");
   $("#dEdit",el).onclick=()=>modalCliente(c);
   $("#dCot",el).onclick=()=>{ if(!S.cart.items.length&&!S.cart.id) S.cart.clienteId=c.id; location.hash="cotizador"; };
@@ -2280,6 +2369,33 @@ function compraDePedido(p,provId){
   const total=provId==="gelin"?its.reduce((a,i)=>a+(Number(i.usd)||0)*i.cant,0):its.reduce((a,i)=>a+(Number(i.costo)||0)*i.cant,0);
   return {its,total:Math.round(total*100)/100,detalle:its.map(i=>i.cant+"× "+i.codigo).join(", ")};
 }
+function modalAccesoProv(p){
+  const url="https://www.jaiseguridad.com/gestion/"; let invs=[];
+  const dibujar=m=>{ const l=$("#apLista",m);
+    l.innerHTML=invs.length?invs.map(x=>`<div class="spread" style="padding:6px 0;border-bottom:1px solid var(--line);gap:8px"><span>${esc(x.id)}</span><button class="ghost sm" data-delap="${esc(x.id)}" aria-label="Quitar acceso">Quitar</button></div>`).join(""):`<div class="muted" style="font-size:13.5px">Todavía no le diste acceso a nadie de ${esc(p.nombre)}.</div>`;
+    l.querySelectorAll("[data-delap]").forEach(b=>b.onclick=async()=>{ if(!window.confirm("¿Quitarle el acceso a "+b.dataset.delap+"?")) return; if(await write(()=>S.db.doc("invitaciones/"+b.dataset.delap).delete(),"Acceso quitado")){ invs=invs.filter(x=>x.id!==b.dataset.delap); dibujar(m); } }); };
+  const msg=`Hola! Te damos acceso a tu cuenta con ${S.cfg.empresa||"JAI Seguridad"}: ahí vas a ver el saldo pendiente y los pedidos por entregar y entregados. Entrá a ${url} , tocá «Me invitaron: crear mi cuenta» y creá tu contraseña con este mismo email.`;
+  modal(`<h2>Acceso de ${esc(p.nombre)}</h2>
+    <p style="margin:0;font-size:14px">El proveedor entra con <b>su email y contraseña</b> y ve <b>solo</b> su cuenta corriente con vos y sus pedidos (por entregar y entregados) con sus precios. No ve tus clientes, tus precios de venta ni nada más.</p>
+    <div class="panel" style="display:flex;flex-direction:column;gap:8px"><h3>Invitar</h3>
+      <label class="f">Email del proveedor<input id="apMail" type="email" placeholder="ventas@proveedor.com"></label>
+      <div class="row" style="justify-content:flex-end"><button class="pri" id="apOk">Dar acceso</button></div>
+      <a class="wa" target="_blank" rel="noopener" style="justify-content:center" href="https://wa.me/${esc(waNumero(p.wa||p.telefono||"")||"")}?text=${encodeURIComponent(msg)}">Mandarle las instrucciones por WhatsApp</a>
+    </div>
+    <div class="panel"><h3>Con acceso</h3><div id="apLista"><div class="muted">Cargando…</div></div></div>
+    <div class="muted" style="font-size:12.5px">Para que un pedido figure como entregado, abrí el pedido (Pedidos → Ver detalle) y tildá «Mercadería recibida». Si el pedido pasa a «Entregado», también figura así.</div>
+    <div class="row" style="justify-content:flex-end"><button data-close>Cerrar</button></div>`,
+  async m=>{
+    try{ const snap=await S.db.collection("invitaciones").get(); invs=snap.docs.map(d=>({id:d.id,...d.data()})).filter(x=>x.rol==="proveedor"&&x.provId===p.id); }catch(e){ console.error(e); }
+    dibujar(m);
+    $("#apOk",m).onclick=async()=>{ const mail=$("#apMail",m).value.trim().toLowerCase();
+      if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)){ toast("Escribí un email válido."); $("#apMail",m).focus(); return; }
+      const otro=(await S.db.collection("invitaciones").get()).docs.find(d=>d.id===mail);
+      if(otro&&otro.data().rol!=="proveedor"){ toast("Ese email ya tiene acceso como instalador."); return; }
+      if(await write(()=>S.db.doc("invitaciones/"+mail).set({email:mail,rol:"proveedor",provId:p.id,nombre:p.nombre,creado:new Date().toISOString()}),"Acceso dado a "+mail)){ $("#apMail",m).value=""; invs=invs.filter(x=>x.id!==mail).concat([{id:mail}]); dibujar(m); }
+    };
+  },560);
+}
 function rProveedores(el){
   const ps=listaProvs(); if(!ps.find(p=>p.id===S.selProv)) S.selProv="ts";
   const sel=ps.find(p=>p.id===S.selProv); const d=deudaProveedores();
@@ -2296,6 +2412,7 @@ function rProveedores(el){
   el.querySelectorAll("[data-pv]").forEach(r=>r.onclick=()=>{S.selProv=r.dataset.pv; render();});
   $("#pvCompra",el).onclick=()=>modalMovProv(sel,"compra"); $("#pvPago",el).onclick=()=>modalMovProv(sel,"pago"); $("#pvNC",el).onclick=()=>modalMovProv(sel,"credito");
   const ed=$("#pvEdit",el); if(ed) ed.onclick=()=>modalProv(sel);
+  const ac=$("#pvAcceso",el); if(ac) ac.onclick=()=>modalAccesoProv(sel);
   el.querySelectorAll("[data-delmp]").forEach(b=>b.onclick=()=>confirmar("¿Borrar este movimiento de la cuenta del proveedor?",()=>write(()=>S.db.doc("movProv/"+b.dataset.delmp).delete(),"Movimiento borrado")));
 }
 function detalleProv(p){
@@ -2303,7 +2420,7 @@ function detalleProv(p){
   const movs=S.movProv.filter(m=>m.provId===p.id).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha))).map(m=>{ run+=((TIPOS_MP[m.tipo]||TIPOS_MP.compra)[2])*(Number(m.importe)||0); return {...m,run}; }).reverse();
   return `<div class="spread"><div><h2>${esc(p.nombre)}</h2><div class="muted" style="font-size:13px">${p.moneda==="USD"?"Cuenta en dólares":"Cuenta en pesos"}${p.cuit?" · CUIT "+esc(p.cuit):""}${p.telefono||p.wa?" · "+esc(p.telefono||p.wa):""}</div></div>
     <div style="text-align:right"><div class="muted" style="font-size:12px;text-transform:uppercase;letter-spacing:.05em;font-weight:600">Saldo</div><div class="num ${s>0.005?"saldo-pos":s<-0.005?"saldo-neg":""}" style="font:800 24px var(--display)">${fmtMon(Math.abs(s),p.moneda)}</div><div class="muted" style="font-size:12px">${s>0.005?"le debés":s<-0.005?"a tu favor":"al día"}${p.moneda==="USD"&&s>0.005&&tcGelin()?" · ≈ "+money(s*tcGelin()):""}</div></div></div>
-  <div class="row" style="margin:12px 0"><button class="sm" id="pvCompra">Registrar compra</button><button class="pri sm" id="pvPago">Registrar pago</button><button class="sm" id="pvNC">Nota de crédito</button>${p.fijo?"":`<button class="ghost sm" id="pvEdit">Editar proveedor</button>`}</div>
+  <div class="row" style="margin:12px 0"><button class="sm" id="pvCompra">Registrar compra</button><button class="pri sm" id="pvPago">Registrar pago</button><button class="sm" id="pvNC">Nota de crédito</button><button class="sm" id="pvAcceso" title="Darle al proveedor un acceso para ver su cuenta y sus pedidos">🔑 Acceso del proveedor</button>${p.fijo?"":`<button class="ghost sm" id="pvEdit">Editar proveedor</button>`}</div>
   ${movs.length?`<div class="tbl-wrap cards"><table><thead><tr><th>Fecha</th><th>Concepto</th><th class="r">Compras</th><th class="r">Pagos</th><th class="r">Saldo</th><th></th></tr></thead><tbody>${movs.map(m=>{ const t=TIPOS_MP[m.tipo]||TIPOS_MP.compra; return `<tr>
     <td class="num">${fdate(m.fecha)}</td>
     <td><span class="pill ${t[1]}">${t[0]}</span> ${esc(m.concepto)}${m.auto?` <span class="muted" style="font-size:12px" title="Cargado al pedir la mercadería por WhatsApp">· automático</span>`:""}${m.comprobante?` <span class="muted" style="font-size:12.5px">· Comp. ${esc(m.comprobante)}</span>`:""}${m.medio?` <span class="muted" style="font-size:12.5px">· ${esc(m.medio)}</span>`:""}${m.pesos&&p.moneda==="USD"?` <span class="muted" style="font-size:12.5px">· pagado ${money(m.pesos)} a ${money(m.tc)}</span>`:""}${m.detalle?`<div class="muted" style="font-size:12px">${esc(m.detalle).slice(0,160)}</div>`:""}</td>
@@ -2597,8 +2714,6 @@ function rAgenda(el){
   <div class="grid g4">
     <div class="tile acc"><span class="k">Hoy</span><span class="v">${agHoyPend().length}</span><span class="s">pendiente${agHoyPend().length===1?"":"s"}</span></div>
     <div class="tile inf"><span class="k">Próximos 7 días</span><span class="v">${pend.filter(t=>t.fecha>=hoy&&t.fecha<=en7).length}</span><span class="s">${pend.filter(agAtrasado).length?pend.filter(agAtrasado).length+" atrasado"+(pend.filter(agAtrasado).length===1?"":"s"):"ninguno atrasado"}</span></div>
-    <div class="tile ok"><span class="k">Cobrado este mes</span><span class="v">${money(cobMes)}</span><span class="s">${delMes.length} trabajo${delMes.length===1?"":"s"} realizado${delMes.length===1?"":"s"}</span></div>
-    <div class="tile ${cobMes-gasMes<0?"alert":"ok"}"><span class="k">Ganancia del mes</span><span class="v">${money(cobMes-gasMes)}</span><span class="s">Gastos: ${money(gasMes)}</span></div>
   </div>
   <div class="grid split" style="grid-template-columns:minmax(260px,330px) minmax(0,1fr);align-items:start">
     <div class="panel" id="agCal">${calendarioAg()}</div>
@@ -2917,8 +3032,8 @@ function modalAccesoTec(){
     <div class="panel" style="display:flex;flex-direction:column;gap:8px"><h3>Invitar a un instalador</h3>
       <div class="fgrid fg2"><label class="f">Instalador<select id="acEmp"></select></label><label class="f">Su email<input id="acMail" type="email" placeholder="nombre@gmail.com"></label></div>
       <div class="row" style="justify-content:flex-end"><button class="pri" id="acOk">Invitar</button></div>
-      <div class="muted" style="font-size:13px">Después mandale este link: <b>${esc(url)}</b>. Ahí toca «Soy instalador y me invitaron», pone ese mismo email y elige su contraseña.</div>
-      <a class="wa" id="acWa" target="_blank" rel="noopener" style="justify-content:center" href="https://wa.me/?text=${encodeURIComponent("Hola! Te invité al panel de órdenes de trabajo de JAI Seguridad. Entrá a "+url+" , tocá «Soy instalador y me invitaron» y creá tu contraseña con tu email.")}">Mandar el link por WhatsApp</a>
+      <div class="muted" style="font-size:13px">Después mandale este link: <b>${esc(url)}</b>. Ahí toca «Me invitaron: crear mi cuenta», pone ese mismo email y elige su contraseña.</div>
+      <a class="wa" id="acWa" target="_blank" rel="noopener" style="justify-content:center" href="https://wa.me/?text=${encodeURIComponent("Hola! Te invité al panel de órdenes de trabajo de JAI Seguridad. Entrá a "+url+" , tocá «Me invitaron: crear mi cuenta» y creá tu contraseña con tu email.")}">Mandar el link por WhatsApp</a>
     </div>
     <div class="panel"><h3>Instaladores con acceso</h3><div id="acLista"><div class="muted">Cargando…</div></div></div>
     <div class="row" style="justify-content:flex-end"><button data-close>Cerrar</button></div>`,
@@ -2943,6 +3058,44 @@ function otAvisosWa(o){
     <div class="tecEst">${b("en_camino","🚗 En camino",ot+" 🚗 En camino")}${b("en_sitio","📍 Llegué",ot+" 📍 Llegué al lugar")}${b("realizado","✅ Terminado",ot+" ✅ Terminado. Qué se hizo: ")}${b("no_realizado","⚠️ No se pudo hacer",ot+" ⚠️ No se pudo hacer. Motivo: ")}</div>
     <div class="tecEst">${b("gastos","💸 Avisar gastos",ot+" 💸 Gastos (detalle e importe): ")}${b("cobro","💵 Avisar cobro",ot+" 💵 Le cobré al cliente (importe y medio): ")}</div>`
     :`<p class="muted" style="margin:0">Avisale a la empresa por WhatsApp cuando vayas en camino, cuando llegues y cuando termines.</p>`}</div>`;
+}
+/* ---------- Portal del proveedor: su cuenta y sus pedidos (lo arma la base con vista_proveedor) ---------- */
+async function initProveedor(pid){
+  S.modoProv=true; S.provVista=null; S.provTab=S.provTab||"pendientes"; document.body.classList.add("modoTec");
+  const cargar=async()=>{ try{ const {data,error}=await window.__sb.rpc("vista_proveedor"); if(error) throw error; S.provVista=data; S.provErr=""; }catch(e){ console.error(e); S.provErr=e.message||String(e); } renderProv(); };
+  window.__recargarProv=cargar;
+  renderProv(); await cargar();
+  setInterval(()=>{ if(document.visibilityState==="visible") cargar(); },60000);
+  document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible") cargar(); });
+}
+function renderProv(){
+  const el=$("#tecRoot"); const v=S.provVista;
+  if(!v){ el.innerHTML=S.provErr?`<div class="panel"><h2>No se pudo cargar</h2><p class="muted">${esc(S.provErr)}</p><button id="pvSalir2">Cerrar sesión</button></div>`:`<div class="panel"><div class="muted">Cargando tu cuenta…</div></div>`;
+    const b=$("#pvSalir2",el); if(b) b.onclick=()=>S.user&&S.user.salir(); return; }
+  const P=v.proveedor||{}; const mon=P.moneda||"ARS"; const fm=n=>fmtMon(Number(n)||0,mon);
+  const peds=v.pedidos||[]; const pend=peds.filter(p=>p.estado==="pendiente"), ent=peds.filter(p=>p.estado==="entregado");
+  const s=Number(v.saldo)||0; const tab=S.provTab;
+  let run=0; const movs=(v.movimientos||[]).map(m=>{ run+=(m.tipo==="pago"||m.tipo==="credito"?-1:1)*(Number(m.importe)||0); return {...m,run}; }).reverse();
+  const TIP={compra:["Compra","p-warn"],pago:["Pago","p-good"],credito:["Nota de crédito","p-info"],ajuste:["Ajuste","p-mut"]};
+  const tarjeta=p=>{ const tot=(p.items||[]).reduce((a,i)=>a+(Number(i.unit)||0)*(Number(i.cant)||0),0);
+    return `<div class="panel" style="display:flex;flex-direction:column;gap:6px"><div class="spread"><b class="mono">${esc("PED-"+String(p.numero||"").padStart(4,"0"))}</b>${p.estado==="entregado"?`<span class="pill p-good">Entregado${p.recibido?" "+fdate(p.recibido):""}</span>`:p.estado==="cancelado"?`<span class="pill p-mut">Cancelado</span>`:`<span class="pill p-warn">Pendiente de entrega</span>`}</div>
+      <div class="muted" style="font-size:13px">Pedido el ${fdate(p.enviado)}</div>
+      ${(p.items||[]).length?`<table style="font-size:14px"><tbody>${p.items.map(i=>`<tr><td class="num" style="width:44px"><b>${esc(String(i.cant))}×</b></td><td><b>${esc(i.codigo||"")}</b>${i.marca?` <span class="muted" style="font-size:12px">${esc(i.marca)}</span>`:""}<div class="muted" style="font-size:12px">${esc(i.desc||"")}</div></td><td class="r num">${i.unit?fm(i.unit):""}</td></tr>`).join("")}</tbody></table>${tot?`<div class="r" style="font-weight:700">Total ${fm(tot)}</div>`:""}`:`<div style="font-size:14px">${esc(p.detalle||"Sin detalle de productos")}</div>`}</div>`; };
+  el.innerHTML=`<div class="tecHead spread" style="gap:10px"><img src="${LOGO}" alt="${esc(v.empresa||"JAI Seguridad")}" style="height:34px;background:#fff;border-radius:8px;padding:3px 6px"><div class="row" style="gap:6px"><button class="sm ghost" id="pvRec" title="Actualizar">↻</button><button class="sm ghost" id="pvSalir">Cerrar sesión</button></div></div>
+    <div class="panel" style="display:flex;flex-direction:column;gap:4px"><div class="muted" style="font-size:13px">Acceso de proveedor · ${esc(v.empresa||"JAI Seguridad")}</div><h1 style="margin:0">${esc(P.nombre||"")}</h1></div>
+    <div class="grid g4" style="gap:10px">
+      <div class="tile ${s>0.005?"alert":"ok"}"><span class="k">${s>0.005?"Saldo pendiente a cobrar":s<-0.005?"Saldo a favor de "+esc(v.empresa||"JAI"):"Cuenta al día"}</span><span class="v">${fm(Math.abs(s))}</span><span class="s">Actualizado ${fdatetime(v.generado)}</span></div>
+      <div class="tile acc"><span class="k">Pedidos por entregar</span><span class="v">${pend.length}</span></div>
+      <div class="tile inf"><span class="k">Entregados</span><span class="v">${ent.length}</span></div>
+    </div>
+    <div class="tabs">${[["pendientes","Por entregar ("+pend.length+")"],["entregados","Entregados ("+ent.length+")"],["cuenta","Cuenta corriente"]].map(([k,l])=>`<button data-ptab="${k}" class="${k===tab?"on":""}">${l}</button>`).join("")}</div>
+    ${tab==="pendientes"?(pend.length?pend.map(tarjeta).join(""):`<div class="empty">No hay pedidos pendientes de entrega. 👍</div>`)
+     :tab==="entregados"?(ent.length?ent.map(tarjeta).join(""):`<div class="empty">Todavía no hay pedidos entregados.</div>`)
+     :(movs.length?`<div class="panel"><div class="tbl-wrap cards"><table><thead><tr><th>Fecha</th><th>Concepto</th><th class="r">Importe</th><th class="r">Saldo</th></tr></thead><tbody>${movs.map(m=>{ const t=TIP[m.tipo]||TIP.compra; return `<tr><td class="num" data-l="Fecha">${fdate(m.fecha)}</td><td data-l="Concepto"><span class="pill ${t[1]}">${t[0]}</span> ${esc(m.concepto||"")}${m.detalle?`<div class="muted" style="font-size:12px">${esc(m.detalle)}</div>`:""}</td><td class="r num" data-l="Importe">${m.tipo==="pago"||m.tipo==="credito"?"− ":""}${fm(m.importe)}</td><td class="r num" data-l="Saldo"><b>${fm(m.run)}</b></td></tr>`; }).join("")}</tbody></table></div></div>`:`<div class="empty">Sin movimientos.</div>`)}
+    <div class="muted" style="font-size:12px;text-align:center">Ante cualquier diferencia, comunicate con ${esc(v.empresa||"JAI Seguridad")}${v.telefono?" al "+esc(v.telefono):""}.</div>`;
+  $("#pvSalir",el).onclick=()=>S.user&&S.user.salir();
+  $("#pvRec",el).onclick=()=>window.__recargarProv&&window.__recargarProv();
+  el.querySelectorAll("[data-ptab]").forEach(b=>b.onclick=()=>{ S.provTab=b.dataset.ptab; renderProv(); });
 }
 async function initTecnico(db,user){
   S.modoTec=true; document.body.classList.add("modoTec");
