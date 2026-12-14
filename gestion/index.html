@@ -1745,14 +1745,14 @@ function modalVentaDirecta(){
       const total=its.reduce((a,i)=>a+i.precio*i.cant,0), costo=its.reduce((a,i)=>a+i.costo*i.cant,0);
       const fecha=new Date($("#vdF",m).value+"T12:00:00").toISOString(), cob=Math.round(Number($("#vdCob",m).value)||0);
       let cli=S.clientes.find(c=>norm(c.nombre)===norm(nom));
-      const pref=S.db.collection("pedidos").doc(), numero=nextNum(S.pedidos);
+      const pref=S.db.collection("pedidos").doc(), numero=nextNum(S.pedidos); let pagoVD=null;
       const ok=await write(async()=>{
         if(!cli){ const r=S.db.collection("clientes").doc(); await r.set({nombre:nom,cuit:"",condIva:"",telefono:"",email:"",direccion:"",localidad:"",notas:"",creado:new Date().toISOString()}); cli={id:r.id,nombre:nom}; }
         await pref.set({numero,fecha,clienteId:cli.id,cotizacionId:null,items:its,total,costo,estado:$("#vdEst",m).value,notas:$("#vdNotas",m).value||"",origen:"directa"});
         await S.db.collection("movimientos").doc().set({clienteId:cli.id,fecha,tipo:"cargo",concepto:"Venta directa "+pedNum(numero),importe:total,pedidoId:pref.id});
-        if(cob>0) await S.db.collection("movimientos").doc().set({clienteId:cli.id,fecha,tipo:"pago",concepto:"Cobro venta "+pedNum(numero),importe:cob,medio:$("#vdMed",m).value,pedidoId:pref.id});
+        if(cob>0){ const r=S.db.collection("movimientos").doc(); pagoVD={clienteId:cli.id,fecha,tipo:"pago",concepto:"Cobro venta "+pedNum(numero),importe:cob,medio:$("#vdMed",m).value,pedidoId:pref.id}; await r.set(pagoVD); pagoVD.id=r.id; }
       },"Venta "+pedNum(numero)+" registrada");
-      if(ok){ closeModal(); $("#v-pedidos").dataset.f="todos"; render(); }
+      if(ok){ closeModal(); $("#v-pedidos").dataset.f="todos"; render(); if(pagoVD) ofrecerRecibo(pagoVD,null,{numero,total,clienteNombre:cli.nombre}); }
     };
   },820);
 }
@@ -1821,7 +1821,7 @@ function modalPedido(c,directa){
     <label class="f">Fecha<input type="date" id="mpFecha" value="${today()}"></label>
     ${directa?`<label class="f">Estado<select id="mpEst"><option value="entregado">Entregado</option><option value="pendiente">Pendiente</option><option value="preparando">En preparación</option></select></label>`:""}
     <label class="f">${directa?"Cobrado (si ya te pagó, poné el total)":"Seña / pago recibido (opcional)"}<input type="number" id="mpSena" min="0" placeholder="0"></label>
-    ${directa?`<label class="f">Medio de cobro<select id="mpMed"><option>Efectivo</option><option>Transferencia</option><option>Mercado Pago</option><option>Tarjeta</option><option>Cheque</option></select></label>`:""}
+    ${true?`<label class="f">Medio de cobro<select id="mpMed"><option>Efectivo</option><option>Transferencia</option><option>Mercado Pago</option><option>Tarjeta</option><option>Cheque</option></select></label>`:""}
     <label class="f">Notas internas<textarea id="mpNotas" rows="2"></textarea></label>
     <div class="row" style="justify-content:flex-end"><button data-close>Cancelar</button><button class="pri" id="mpOk">Crear pedido</button></div>`,
   m=>{ $("#mpOk",m).onclick=async()=>{
@@ -1829,13 +1829,16 @@ function modalPedido(c,directa){
     const pref=S.db.collection("pedidos").doc(); const numero=nextNum(S.pedidos);
     const ped={numero,fecha,clienteId:c.clienteId,cotizacionId:c.id||null,items:c.items,total:c.total,costo:c.costo||0,estado:directa?$("#mpEst",m).value:"pendiente",notas:$("#mpNotas",m).value||""};
     if(directa) ped.origen="directa";
+    let pagoP=null;
     const ok=await write(async()=>{
       await pref.set(ped);
       await S.db.collection("movimientos").doc().set({clienteId:c.clienteId,fecha,tipo:"cargo",concepto:directa?"Venta directa "+pedNum(numero):"Pedido "+pedNum(numero)+" ("+cotN(c)+")",importe:c.total,pedidoId:pref.id});
-      if(sena>0) await S.db.collection("movimientos").doc().set({clienteId:c.clienteId,fecha,tipo:"pago",concepto:(directa?"Cobro venta ":"Seña pedido ")+pedNum(numero),importe:sena,medio:directa?$("#mpMed",m).value:"",pedidoId:pref.id});
+      if(sena>0){ const r=S.db.collection("movimientos").doc(); pagoP={clienteId:c.clienteId,fecha,tipo:"pago",concepto:(directa?"Cobro venta ":"Seña pedido ")+pedNum(numero),importe:sena,medio:$("#mpMed",m).value,pedidoId:pref.id}; await r.set(pagoP); pagoP.id=r.id; }
       if(c.id) await S.db.doc("cotizaciones/"+c.id).update({estado:"aceptada",pedidoId:pref.id});
     },(directa?"Venta ":"Pedido ")+pedNum(numero)+" registrada".replace("registrada",directa?"registrada":"creado"));
-    if(ok){ closeModal(); if(directa){ $("#v-pedidos").dataset.f="todos"; if(c._desdeCarrito) resetCart(); } location.hash="pedidos"; if(provsDe(ped).length) modalPedidoCreado({...ped,id:pref.id}); }
+    if(ok){ closeModal(); if(directa){ $("#v-pedidos").dataset.f="todos"; if(c._desdeCarrito) resetCart(); } location.hash="pedidos";
+      const seguir=()=>{ if(provsDe(ped).length) modalPedidoCreado({...ped,id:pref.id}); };
+      if(pagoP) setTimeout(()=>ofrecerRecibo(pagoP,seguir,{numero,total:c.total,cot:c}),50); else seguir(); }
   }; });
 }
 function rPedidos(el){
@@ -1877,7 +1880,7 @@ function rPedidos(el){
 function modalDetallePedido(id){
   const p=S.pedidos.find(x=>x.id===id); if(!p) return;
   const cot=p.cotizacionId?S.cotiz.find(c=>c.id===p.cotizacionId):null;
-  const cobrado=S.movs.filter(m=>m.pedidoId===p.id&&m.tipo==="pago"&&!m.anulacion).reduce((a,m)=>a+(Number(m.importe)||0),0);
+  const cobros=pagosDePedido(p); const cobrado=cobros.reduce((a,m)=>a+(Number(m.importe)||0),0);
   const its=p.items||[]; const ks=provsDe(p); const rec=p.recibidos||{};
   modal(`<h2>Pedido ${pedNum(p.numero)}</h2>
     <div class="row" style="gap:6px 14px;font-size:14px"><span>📅 ${fdate(p.fecha)}</span><span>👤 <b>${esc(cliNombre(p.clienteId))}</b></span>${pillPed(p.estado)}${cot?`<span class="muted">Cotización ${esc(cotN(cot))}</span>`:""}${p.origen==="directa"?`<span class="pill p-info">Venta directa</span>`:""}</div>
@@ -1886,10 +1889,143 @@ function modalDetallePedido(id){
     ${ks.length?`<div class="panel" style="display:flex;flex-direction:column;gap:8px"><h3>Proveedores</h3>${ks.map(k=>`<div class="spread" style="gap:8px;flex-wrap:wrap"><span><b>${esc(PROVS[k].nombre())}</b> · ${PROVS[k].items(p).length} producto${PROVS[k].items(p).length===1?"":"s"}${p[PROVS[k].campo]?` · <span class="pill p-good">Pedido ${fdate(p[PROVS[k].campo])}</span>`:` · <span class="pill p-warn">Sin pedir</span>`}</span>
       <label class="row" style="gap:6px;font-size:14px;cursor:pointer"><input type="checkbox" data-rec="${k}" ${rec[k]?"checked":""} style="width:auto"> Mercadería recibida${rec[k]?` (${fdate(rec[k])})`:""}</label></div>`).join("")}
       <div class="muted" style="font-size:12px">«Mercadería recibida» es lo que ve el proveedor en su acceso como entregado.</div></div>`:""}
+    <div class="panel" style="display:flex;flex-direction:column;gap:6px"><div class="spread"><h3>Cobros</h3>${p.estado!=="cancelado"?`<button class="sm pri" id="pdCobro">+ Registrar cobro</button>`:""}</div>
+      ${cobros.length?cobros.map(mv=>`<div class="spread" style="gap:8px;flex-wrap:wrap;padding:4px 0;border-bottom:1px solid var(--line)"><span><span class="num">${fdate(mv.fecha)}</span> · <b>${money(mv.importe)}</b>${mv.medio?` <span class="pill p-mut">${esc(mv.medio)}</span>`:""}</span><button class="sm" data-precibo="${esc(mv.id)}">🧾 ${mv.recibo?"Recibo "+recNum(mv.recibo):"Emitir recibo"}</button></div>`).join(""):`<div class="muted" style="font-size:13.5px">Todavía no se registraron cobros de este pedido.</div>`}</div>
     ${p.notas?`<div class="banner info">📝 ${esc(p.notas)}</div>`:""}
     <div class="row" style="justify-content:flex-end"><button class="pri" data-close>Cerrar</button></div>`,
-  m=>{ m.querySelectorAll("[data-rec]").forEach(cb=>cb.onchange=async()=>{ const r={...(p.recibidos||{})}; if(cb.checked) r[cb.dataset.rec]=new Date().toISOString(); else delete r[cb.dataset.rec];
+  m=>{ m.querySelectorAll("[data-precibo]").forEach(b=>b.onclick=()=>{ const mv=S.movs.find(x=>x.id===b.dataset.precibo); if(mv) modalRecibo(mv,()=>modalDetallePedido(p.id)); });
+    if($("#pdCobro",m)) $("#pdCobro",m).onclick=()=>{ const c=S.clientes.find(x=>x.id===p.clienteId); if(!c){ toast("El pedido no tiene cliente."); return; } modalMov(c,"pago",{ref:"p:"+p.id,despues:()=>modalDetallePedido(p.id)}); };
+    m.querySelectorAll("[data-rec]").forEach(cb=>cb.onchange=async()=>{ const r={...(p.recibidos||{})}; if(cb.checked) r[cb.dataset.rec]=new Date().toISOString(); else delete r[cb.dataset.rec];
       if(await write(()=>S.db.doc("pedidos/"+p.id).update({recibidos:r}),cb.checked?"Marcado como recibido":"Marcado como pendiente de entrega")) p.recibidos=r; }); },720);
+}
+/* ---------- Recibos ---------- */
+const recNum=n=>"0001-"+String(n||0).padStart(8,"0");
+// pagos que corresponden a un pedido (los del pedido y los que se registraron «a cuenta» de él)
+function pagosDePedido(p){
+  return S.movs.filter(m=>m.tipo==="pago"&&!m.anulacion&&(m.pedidoId===p.id||m.refPedido===p.id||(p.cotizacionId&&m.refCot===p.cotizacionId))).sort((a,b)=>String(a.fecha).localeCompare(String(b.fecha)));
+}
+function pagosDeCot(c){ return S.movs.filter(m=>m.tipo==="pago"&&!m.anulacion&&(m.refCot===c.id||(c.pedidoId&&(m.pedidoId===c.pedidoId||m.refPedido===c.pedidoId)))); }
+// pedidos y cotizaciones del cliente a los que se puede imputar un pago
+function refsCobro(cid){
+  const suma=a=>a.reduce((x,m)=>x+(Number(m.importe)||0),0);
+  const peds=S.pedidos.filter(p=>p.clienteId===cid&&p.estado!=="cancelado").map(p=>{ const resta=Math.max(0,(Number(p.total)||0)-suma(pagosDePedido(p)));
+    return {v:"p:"+p.id,orden:resta>0.5?0:1,fecha:p.fecha,resta,concepto:"Pago pedido "+pedNum(p.numero),l:"Pedido "+pedNum(p.numero)+" · "+money(p.total)+(resta>0.5?" · resta "+money(resta):" · pagado")}; });
+  const cots=S.cotiz.filter(c=>c.clienteId===cid&&!c.pedidoId&&c.estado!=="rechazada").map(c=>{ const resta=Math.max(0,(Number(c.total)||0)-suma(pagosDeCot(c)));
+    return {v:"c:"+c.id,orden:2,fecha:c.fecha,resta,concepto:"Pago cotización "+cotN(c),l:"Cotización "+cotN(c)+" · "+money(c.total)+(resta<(Number(c.total)||0)-0.5?" · resta "+money(resta):"")}; });
+  return [...peds,...cots].sort((a,b)=>a.orden-b.orden||String(b.fecha).localeCompare(String(a.fecha))).slice(0,40);
+}
+// importe en letras: 1.470.000 → «un millón cuatrocientos setenta mil»
+function enLetras(n){
+  n=Math.floor(Math.abs(Number(n)||0)); if(n===0) return "cero";
+  const U=["","uno","dos","tres","cuatro","cinco","seis","siete","ocho","nueve","diez","once","doce","trece","catorce","quince","dieciséis","diecisiete","dieciocho","diecinueve","veinte","veintiuno","veintidós","veintitrés","veinticuatro","veinticinco","veintiséis","veintisiete","veintiocho","veintinueve"];
+  const D=["","","","treinta","cuarenta","cincuenta","sesenta","setenta","ochenta","noventa"];
+  const C=["","ciento","doscientos","trescientos","cuatrocientos","quinientos","seiscientos","setecientos","ochocientos","novecientos"];
+  const m100=x=>x<30?U[x]:D[Math.floor(x/10)]+(x%10?" y "+U[x%10]:"");
+  const m1000=x=>x===100?"cien":((x>=100?C[Math.floor(x/100)]+(x%100?" ":""):"")+(x%100?m100(x%100):""));
+  const apoc=t=>t.replace(/uno$/,"un").replace(/veintiun$/,"veintiún");
+  const miles=x=>{ const a=Math.floor(x/1000), b=x%1000; return (a?(a===1?"mil":apoc(m1000(a))+" mil")+(b?" ":""):"")+(b?m1000(b):""); };
+  const mill=Math.floor(n/1e6), rest=n%1e6;
+  return ((mill?(mill===1?"un millón":apoc(miles(mill))+" millones")+(rest?" ":""):"")+(rest?miles(rest):"")).trim();
+}
+// a qué corresponde el pago (para el texto del recibo)
+function refDeMov(mv){
+  const p=S.pedidos.find(x=>x.id===(mv.pedidoId||mv.refPedido));
+  if(p){ const cot=p.cotizacionId?S.cotiz.find(c=>c.id===p.cotizacionId):null; const pagos=pagosDePedido(p).filter(x=>x.id!==mv.id&&String(x.fecha)<=String(mv.fecha));
+    const previo=pagos.reduce((a,x)=>a+(Number(x.importe)||0),0);
+    return {clave:pedNum(p.numero),txt:"Pedido "+pedNum(p.numero)+(cot?" (cotización "+cotN(cot)+")":""),total:Number(p.total)||0,previo}; }
+  const c=S.cotiz.find(x=>x.id===mv.refCot);
+  if(c){ const previo=pagosDeCot(c).filter(x=>x.id!==mv.id&&String(x.fecha)<=String(mv.fecha)).reduce((a,x)=>a+(Number(x.importe)||0),0); return {clave:cotN(c),txt:"Cotización "+cotN(c),total:Number(c.total)||0,previo}; }
+  const t=mv.servicioId&&(S.agenda||[]).find(x=>x.id===mv.servicioId);
+  if(t) return {clave:" ",txt:(t.tipo||"Servicio")+" del "+fdate(agInicio(t))+(t.descripcion?": "+String(t.descripcion).slice(0,70):""),total:0,previo:0};
+  return null;
+}
+// le da número al recibo la primera vez (después siempre se reenvía con el mismo)
+async function numerarRecibo(mv){
+  if(mv.recibo) return mv.recibo;
+  const n=S.movs.reduce((a,x)=>Math.max(a,Number(x.recibo)||0),Number(S.cfg.ultimoRecibo)||0)+1;
+  await S.db.doc("movimientos/"+mv.id).update({recibo:n});
+  try{ await S.db.doc("config/general").update({ultimoRecibo:n}); S.cfg.ultimoRecibo=n; }catch(_){}
+  mv.recibo=n; const enS=S.movs.find(x=>x.id===mv.id); if(enS) enS.recibo=n;
+  return n;
+}
+async function pdfRecibo(mv){
+  await precargarPdf();
+  const c=S.clientes.find(x=>x.id===mv.clienteId)||{nombre:"—"}; const ref=refDeMov(mv);
+  const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4"}); const W=210, imp=Number(mv.importe)||0;
+  doc.addImage(LOGO,"JPEG",12,7,64,15);
+  doc.setTextColor(90,95,105); doc.setFont("helvetica","normal"); doc.setFontSize(8.5); doc.text([S.cfg.telefono,S.cfg.email].filter(Boolean).join("  ·  ")||"Sistemas de seguridad electrónica",14,27);
+  doc.setTextColor(52,71,140); doc.setFont("helvetica","bold"); doc.setFontSize(16); doc.text("RECIBO",W-14,13,{align:"right"});
+  doc.setFontSize(10.5); doc.setTextColor(20,27,45); doc.text("N° "+recNum(mv.recibo),W-14,19.5,{align:"right"});
+  doc.setFont("helvetica","normal"); doc.setFontSize(9); doc.setTextColor(90,95,105); doc.text("Fecha: "+fdate(mv.fecha),W-14,25,{align:"right"});
+  doc.setDrawColor(31,120,200); doc.setLineWidth(0.8); doc.line(14,31,W-14,31);
+  let y=41; doc.setTextColor(20,27,45); doc.setFontSize(10.5);
+  const fila=(k,v)=>{ doc.setFont("helvetica","bold"); doc.text(k,14,y); doc.setFont("helvetica","normal"); const ls=doc.splitTextToSize(String(v||"—"),W-14-58); doc.text(ls,58,y); y+=ls.length*5+2.5; };
+  fila("Recibimos de:",c.nombre||"—");
+  const datos=[c.cuit?"CUIT/DNI: "+c.cuit:"",c.condIva||"",[c.direccion,c.localidad].filter(Boolean).join(", ")].filter(Boolean).join("  ·  ");
+  if(datos) fila("",datos);
+  fila("La suma de pesos:",enLetras(imp)+(Math.round(imp*100)%100?" con "+String(Math.round(imp*100)%100).padStart(2,"0")+"/100":""));
+  fila("En concepto de:",(mv.concepto||"Pago")+(ref&&!String(mv.concepto||"").includes(ref.clave)?" · "+ref.txt:""));
+  fila("Forma de pago:",mv.medio||"—");
+  // recuadro con el importe
+  y+=2; doc.setFillColor(236,248,240); doc.roundedRect(14,y,W-28,18,2,2,"F");
+  doc.setFont("helvetica","normal"); doc.setFontSize(9.5); doc.setTextColor(90,95,105); doc.text("IMPORTE RECIBIDO",20,y+11);
+  doc.setFont("helvetica","bold"); doc.setFontSize(18); doc.setTextColor(22,120,60); doc.text(money(imp),W-20,y+12,{align:"right"});
+  y+=26;
+  // estado del pedido / cotización y de la cuenta, a la fecha del pago
+  const filas=[];
+  if(ref&&ref.total>0){ const resta=Math.max(0,ref.total-ref.previo-imp);
+    filas.push(["Total del "+(ref.txt.startsWith("Pedido")?"pedido ":"presupuesto ")+ref.clave,money(ref.total)]);
+    if(ref.previo>0) filas.push(["Pagos anteriores",money(ref.previo)]);
+    filas.push(["Este pago",money(imp)]); filas.push([resta>0.5?"Resta abonar":"Saldo del "+(ref.txt.startsWith("Pedido")?"pedido":"presupuesto"),resta>0.5?money(resta):"Cancelado"]); }
+  const saldo=S.movs.filter(x=>x.clienteId===mv.clienteId&&x.id!==mv.id&&String(x.fecha)<=String(mv.fecha)).reduce((a,x)=>a+(x.tipo==="cargo"?1:-1)*(Number(x.importe)||0),0)-imp;
+  filas.push([saldo>0.5?"Saldo pendiente de su cuenta":saldo<-0.5?"Saldo a su favor":"Su cuenta queda",saldo>0.5||saldo<-0.5?money(Math.abs(saldo)):"al día"]);
+  doc.autoTable({startY:y,body:filas,theme:"plain",styles:{fontSize:10,cellPadding:{top:1.6,bottom:1.6,left:3,right:3}},columnStyles:{0:{textColor:[90,95,105]},1:{halign:"right",fontStyle:"bold",textColor:[20,27,45]}},margin:{left:W/2-6,right:14},
+    didDrawCell:d=>{ if(d.row.index===filas.length-1&&d.column.index===0){ doc.setDrawColor(200,205,215); doc.setLineWidth(0.3); doc.line(W/2-6,d.cell.y,W-14,d.cell.y); } }});
+  y=doc.lastAutoTable.finalY+26;
+  doc.setDrawColor(120,125,135); doc.setLineWidth(0.3); doc.line(W-84,y,W-14,y);
+  doc.setFont("helvetica","normal"); doc.setFontSize(9); doc.setTextColor(90,95,105); doc.text("Firma y aclaración · "+(S.cfg.empresa||"JAI Seguridad"),W-49,y+5,{align:"center"});
+  doc.setFontSize(8.5); doc.text("Documento no válido como factura.",14,y+5);
+  doc.text("¡Gracias por confiar en "+(S.cfg.empresa||"JAI Seguridad")+"!",14,y+10);
+  return {blob:doc.output("blob"),archivo:("Recibo "+recNum(mv.recibo)+" "+(c.nombre||"")).replace(/[\\/:*?"<>|]/g,"").trim()+".pdf",cliente:c};
+}
+// después de registrar un pago: «¿Querés emitir un recibo?»
+function ofrecerRecibo(mv,despues){
+  const c=S.clientes.find(x=>x.id===mv.clienteId)||{nombre:""};
+  modal(`<h2>Pago registrado ✅</h2>
+    <p style="margin:0;font-size:15px"><b>${money(mv.importe)}</b> de <b>${esc(c.nombre||"")}</b>${mv.medio?" · "+esc(mv.medio):""}</p>
+    <p style="margin:0">¿Querés emitir un recibo para mandarle al cliente?</p>
+    <div class="row" style="justify-content:flex-end"><button id="orNo">No, gracias</button><button class="pri" id="orSi">🧾 Sí, emitir recibo</button></div>`,
+  m=>{ $("#orNo",m).onclick=()=>{ closeModal(); if(despues) despues(); }; $("#orSi",m).onclick=()=>modalRecibo(mv,despues); },420);
+}
+function modalRecibo(mv,despues){
+  const c=S.clientes.find(x=>x.id===mv.clienteId)||{nombre:""};
+  modal(`<h2>Recibo${mv.recibo?" "+recNum(mv.recibo):""} · ${esc(c.nombre||"")}</h2>
+    <div class="banner info">Pago del ${fdate(mv.fecha)} por <b>${money(mv.importe)}</b>${mv.medio?" · "+esc(mv.medio):""}</div>
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <button class="pri" id="rcShare">📲 Enviar por WhatsApp</button>
+      <button id="rcDown">⬇️ Descargar PDF</button>
+      ${c.email?`<button id="rcMail">✉️ Enviar por email a ${esc(c.email)}</button>`:""}
+    </div>
+    <div class="muted" style="font-size:12.5px">En el celular se abre el menú para compartir: elegí WhatsApp y el contacto. En la compu se descarga el PDF y se abre WhatsApp con el mensaje para que adjuntes el archivo.</div>
+    <div class="row" style="justify-content:flex-end"><button id="rcListo">Listo</button></div>`,
+  m=>{
+    const msg=()=>`Hola${c.nombre?" "+String(c.nombre).split(" ")[0]:""}! Te enviamos el recibo N° ${recNum(mv.recibo)} por tu pago de *${money(mv.importe)}* del ${fdate(mv.fecha)}. ¡Muchas gracias! — ${S.cfg.empresa||"JAI Seguridad"}`;
+    let listo=null; const armar=()=>listo||(listo=numerarRecibo(mv).then(()=>pdfRecibo(mv)));
+    armar().then(()=>{ const h=m.querySelector("h2"); if(h&&mv.recibo) h.textContent="Recibo "+recNum(mv.recibo)+" · "+(c.nombre||""); }).catch(e=>{ listo=null; console.error(e); toast("No se pudo preparar el recibo: "+(e.message||e)); });
+    const bajar=(blob,archivo)=>{ const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=archivo; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },2000); };
+    $("#rcShare",m).onclick=async()=>{ const b=$("#rcShare",m); b.disabled=true; b.textContent="Preparando…";
+      try{ const r=await armar(); const f=new File([r.blob],r.archivo,{type:"application/pdf"});
+        if(navigator.canShare&&navigator.canShare({files:[f]})){ try{ await navigator.share({files:[f],text:msg()}); }catch(e){ if(e&&e.name!=="AbortError") throw e; } }
+        else { bajar(r.blob,r.archivo); window.open("https://wa.me/"+(waNum(c.telefono)||"")+"?text="+encodeURIComponent(msg()),"_blank"); toast("PDF descargado: adjuntalo en el chat de WhatsApp."); }
+      }catch(e){ console.error(e); toast("No se pudo armar el recibo: "+(e.message||e)); }
+      b.disabled=false; b.textContent="📲 Enviar por WhatsApp"; };
+    $("#rcDown",m).onclick=async()=>{ try{ const r=await armar(); bajar(r.blob,r.archivo); toast("Recibo descargado"); }catch(e){ toast("No se pudo armar el recibo: "+(e.message||e)); } };
+    if($("#rcMail",m)) $("#rcMail",m).onclick=async()=>{ const b=$("#rcMail",m); b.disabled=true; b.textContent="Enviando…";
+      try{ const r=await armar(); await enviarMail({to:c.email,subject:"Recibo "+recNum(mv.recibo)+" · "+(S.cfg.empresa||"JAI Seguridad"),text:msg().replace(/\*/g,""),attachments:[{filename:r.archivo,contentBase64:await blobB64(r.blob),contentType:"application/pdf"}]}); toast("Recibo enviado a "+c.email); }
+      catch(e){ toast("No se pudo enviar: "+(e.message||e)); }
+      b.disabled=false; b.textContent="✉️ Enviar por email a "+c.email; };
+    $("#rcListo",m).onclick=()=>{ closeModal(); if(despues) despues(); };
+  },460);
 }
 /* ---------- Clientes ---------- */
 function modalCliente(c,after){
@@ -1938,7 +2074,7 @@ function cuentaTabla(movs){
   return rows.length?`<div class="tbl-wrap cards"><table><thead><tr><th>Fecha</th><th>Concepto</th><th class="r">Debe</th><th class="r">Haber</th><th class="r">Saldo</th><th></th></tr></thead><tbody>${rows.map(m=>`<tr>
     <td class="num">${fdate(m.fecha)}</td><td>${esc(m.concepto)}${m.medio?` <span class="pill p-mut">${esc(m.medio)}</span>`:""}</td>
     <td class="r num">${m.tipo==="cargo"?money(m.importe):""}</td><td class="r num" style="color:var(--good)">${m.tipo==="pago"?money(m.importe):""}</td>
-    <td class="r num ${m.run>0.5?"saldo-pos":""}">${money(m.run)}</td><td>${m.pedidoId||m.servicioId?"":`<button class="ghost sm" data-delmov="${esc(m.id)}" aria-label="Borrar movimiento">✕</button>`}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">Sin movimientos.</div>`;
+    <td class="r num ${m.run>0.5?"saldo-pos":""}">${money(m.run)}</td><td style="white-space:nowrap">${m.tipo==="pago"&&!m.anulacion&&!m.saldoInicial?`<button class="ghost sm" data-recibo="${esc(m.id)}" title="${m.recibo?"Volver a enviar el recibo "+recNum(m.recibo):"Emitir recibo"}">🧾${m.recibo?" "+recNum(m.recibo).slice(-4):" Recibo"}</button>`:""}${m.pedidoId||m.servicioId?"":`<button class="ghost sm" data-delmov="${esc(m.id)}" aria-label="Borrar movimiento">✕</button>`}</td></tr>`).join("")}</tbody></table></div>`:`<div class="empty">Sin movimientos.</div>`;
 }
 // arma el PDF de la cuenta corriente del cliente
 async function pdfCuenta(c){
@@ -2015,24 +2151,32 @@ function bindDetalle(el,c){
   $("#dPago",el).onclick=()=>modalMov(c,"pago"); $("#dCargo",el).onclick=()=>modalMov(c,"cargo");
   $("#dEdit",el).onclick=()=>modalCliente(c);
   $("#dCot",el).onclick=()=>{ if(!S.cart.items.length&&!S.cart.id) S.cart.clienteId=c.id; location.hash="cotizador"; };
+  el.querySelectorAll("[data-recibo]").forEach(b=>b.onclick=()=>{ const mv=S.movs.find(x=>x.id===b.dataset.recibo); if(mv) modalRecibo(mv); });
   el.querySelectorAll("[data-delmov]").forEach(b=>b.onclick=()=>confirmar("¿Borrar este movimiento de la cuenta corriente?",()=>write(()=>S.db.doc("movimientos/"+b.dataset.delmov).delete(),"Movimiento borrado")));
   bindCotTable($("#cliDet",el));
 }
-function modalMov(c,tipo){
+function modalMov(c,tipo,pre){
+  pre=pre||{}; const refs=tipo==="pago"?refsCobro(c.id):[];
   modal(`<h2>${tipo==="pago"?"Registrar pago":"Cargo manual"} · ${esc(c.nombre)}</h2>
     <p class="muted" style="margin:0">Saldo actual: <b>${money(saldoCliente(c.id))}</b></p>
     <div class="fgrid">
+      ${tipo==="pago"&&refs.length?`<label class="f full">Corresponde a<select id="mmRef"><option value="">Pago a cuenta (general)</option>${refs.map(r=>`<option value="${r.v}" ${r.v===pre.ref?"selected":""}>${esc(r.l)}</option>`).join("")}</select></label>`:""}
       <label class="f">Fecha<input type="date" id="mmF" value="${today()}"></label>
       <label class="f">Importe<input type="number" id="mmI" min="0" step="1" placeholder="0"></label>
       ${tipo==="pago"?`<label class="f">Medio<select id="mmM"><option>Efectivo</option><option>Transferencia</option><option>Mercado Pago</option><option>Cheque</option><option>Tarjeta</option></select></label>`:""}
       <label class="f ${tipo==="pago"?"":"full"}">Concepto<input id="mmC" value="${tipo==="pago"?"Pago":"Servicio de instalación"}"></label>
     </div>
     <div class="row" style="justify-content:flex-end"><button data-close>Cancelar</button><button class="pri" id="mmOk">Guardar</button></div>`,
-  m=>{ $("#mmI",m).focus(); $("#mmOk",m).onclick=async()=>{
+  m=>{ $("#mmI",m).focus();
+    const elegir=()=>{ const sel=$("#mmRef",m); if(!sel) return; const r=refs.find(x=>x.v===sel.value);
+      $("#mmC",m).value=r?r.concepto:"Pago"; if(r&&r.resta>0&&!$("#mmI",m).value) $("#mmI",m).placeholder="Resta "+money(r.resta); };
+    if($("#mmRef",m)){ $("#mmRef",m).onchange=elegir; if(pre.ref) elegir(); }
+    $("#mmOk",m).onclick=async()=>{
     const importe=Math.round(Number($("#mmI",m).value)||0); if(importe<=0){ toast("Ingresá un importe mayor a cero."); return; }
     const data={clienteId:c.id,fecha:new Date($("#mmF",m).value+"T12:00:00").toISOString(),tipo,concepto:$("#mmC",m).value.trim()||(tipo==="pago"?"Pago":"Cargo"),importe};
-    if(tipo==="pago") data.medio=$("#mmM",m).value;
-    if(await write(()=>S.db.collection("movimientos").doc().set(data),tipo==="pago"?"Pago registrado":"Cargo registrado")) closeModal();
+    if(tipo==="pago"){ data.medio=$("#mmM",m).value; const v=$("#mmRef",m)?$("#mmRef",m).value:""; if(v.startsWith("p:")) data.refPedido=v.slice(2); if(v.startsWith("c:")) data.refCot=v.slice(2); }
+    const ref=S.db.collection("movimientos").doc();
+    if(await write(()=>ref.set(data),tipo==="pago"?"Pago registrado":"Cargo registrado")){ closeModal(); if(tipo==="pago") ofrecerRecibo({...data,id:ref.id},pre.despues); else if(pre.despues) pre.despues(); }
   }; });
 }
 
@@ -2895,13 +3039,14 @@ function modalTrabajo(t0){
 // pasa el trabajo realizado a la cuenta corriente del cliente (cargo por el precio y pago por lo cobrado)
 async function quitarMovsAg(id){ for(const mv of S.movs.filter(x=>x.servicioId===id)) await S.db.doc("movimientos/"+mv.id).delete(); }
 async function sincCuentaAg(id,t){
+  const recAnt=(S.movs.find(x=>x.servicioId===id&&x.tipo==="pago"&&x.recibo)||{}).recibo;
   await quitarMovsAg(id);
   if(!(t.enCuenta&&t.clienteId&&t.estado==="realizado")) return;
   const fecha=(agInicio(t)||new Date()).toISOString(), concepto=t.tipo+" "+fdate(fecha)+(t.descripcion?": "+t.descripcion.slice(0,60):"");
   const cargo=Number(t.precio)||Number(t.cobrado)||0;
   if(!(cargo>0)) setTimeout(()=>toast("Ojo: el trabajo no tiene precio, así que no se cargó nada en la cuenta corriente del cliente."),600);
   if(cargo>0) await S.db.collection("movimientos").doc().set({clienteId:t.clienteId,fecha,tipo:"cargo",concepto,importe:cargo,servicioId:id});
-  if(Number(t.cobrado)>0) await S.db.collection("movimientos").doc().set({clienteId:t.clienteId,fecha,tipo:"pago",concepto:"Cobro "+t.tipo.toLowerCase(),importe:Number(t.cobrado),medio:t.medio||"",servicioId:id});
+  if(Number(t.cobrado)>0) await S.db.collection("movimientos").doc().set({clienteId:t.clienteId,fecha,tipo:"pago",concepto:"Cobro "+t.tipo.toLowerCase(),importe:Number(t.cobrado),medio:t.medio||"",servicioId:id,...(recAnt?{recibo:recAnt}:{})});
 }
 function ofrecerCalendario(t){
   modal(`<h2>Trabajo agendado</h2>
