@@ -1292,7 +1292,8 @@ function renderCart(){
       <span style="font-weight:600">Total</span><span class="big">${money(t.total)}</span>
       ${S.showCost?`<span class="muted">Costo proveedor</span><span class="muted">${money(t.costo)}</span><span class="muted">Ganancia</span><span style="color:var(--good);font-weight:700">${money(t.ganancia)} (${t.total?Math.round(t.ganancia/t.total*100):0}%)</span>`:""}
     </div>
-    <label class="f" style="margin-top:12px">Notas para el cliente<textarea id="cNotas" rows="2" placeholder="Ej.: Instalación no incluida. Entrega en 48 h.">${esc(c.notas)}</textarea></label>
+    <div class="spread" style="margin-top:12px;gap:8px;flex-wrap:wrap"><span style="font-weight:600;font-size:13.5px">Notas para el cliente</span><button class="sm" id="cCond" type="button">📋 Agregar condiciones de instalación</button></div>
+    <textarea id="cNotas" rows="${Math.min(18,Math.max(2,String(c.notas||"").split("\n").length+1))}" style="margin-top:6px" placeholder="Ej.: Instalación no incluida. Entrega en 48 h.">${esc(c.notas)}</textarea>
     <div class="row" style="margin-top:14px;justify-content:flex-end">
       <button id="cCopy">Copiar para WhatsApp</button>
       <button id="cPdf">Descargar PDF</button>
@@ -1308,6 +1309,7 @@ function renderCart(){
   const d=$("#cDesc"); if(d){ d.onchange=e=>{S.cart.descuento=Math.min(100,Math.max(0,Number(e.target.value)||0)); renderCart();};
     $("#cVal").onchange=e=>S.cart.validez=Math.max(1,Number(e.target.value)||7);
     $("#cNotas").oninput=e=>S.cart.notas=e.target.value;
+    $("#cCond").onclick=modalCondiciones;
     $("#cSave").onclick=guardarCot;
     $("#cVenta").onclick=()=>{ if(!S.cart.clienteId){ toast("Elegí un cliente antes de registrar la venta."); $("#cCliQ")?.focus(); return; } const c=cartAsCot(); delete c.numero; c._desdeCarrito=true; modalPedido(c,true); }; $("#cPdf").onclick=()=>pdfCot(cartAsCot()); $("#cCopy").onclick=()=>copiarCot(cartAsCot()); }
 }
@@ -1411,7 +1413,7 @@ async function pdfCot(c,soloBlob){
     const line=(l,v,b)=>{ doc.setFont("helvetica",b?"bold":"normal"); doc.text(l,W-60,y); doc.text(v,W-14,y,{align:"right"}); y+=b?7:5; };
     if(c.descuento){ line("Subtotal",money(c.subtotal)); line("Descuento "+c.descuento+"%","− "+money(c.subtotal-c.total)); }
     doc.setFontSize(13); line("TOTAL",money(c.total),true); doc.setFontSize(9); doc.setFont("helvetica","normal");
-    const notes=[c.notas,S.cfg.pie].filter(Boolean).join("\n"); if(notes){ doc.text(doc.splitTextToSize(notes,W-28),14,y+4); }
+    const notes=[c.notas,S.cfg.pie].filter(Boolean).join("\n"); if(notes){ y+=4; doc.splitTextToSize(notes,W-28).forEach(l=>{ if(y>285){ doc.addPage(); y=16; } doc.text(l,14,y); y+=4; }); }
     const blob=doc.output("blob");
     if(soloBlob) return blob;
     if(destino){ const w=await destino.createWritable(); await w.write(blob); await w.close(); toast("PDF guardado: "+destino.name); return; }
@@ -2448,6 +2450,69 @@ function modalResena(t){
       const ahora=new Date().toISOString();
       if(await write(()=>S.db.doc("agenda/"+t.id).update({resenaPedida:ahora}),"Pedido de reseña enviado")){ t.resenaPedida=ahora; closeModal(); } };
   },540);
+}
+/* ---------- Condiciones de instalación (leyenda para las notas de la cotización) ---------- */
+const PAGOS_COND=["50% DE ADELANTO Y 50% AL FINALIZAR LA INSTALACIÓN","100% AL FINALIZAR LA INSTALACIÓN","100% POR ADELANTADO","70% DE ADELANTO Y 30% AL FINALIZAR LA INSTALACIÓN"];
+const COND_DEF={tiempo:"1-2 DÍAS",personas:2,pago:PAGOS_COND[0],garantia:6,fuentes:true,materiales:true,acceso:true,internet:true,iva:true};
+function textoCondiciones(o){
+  const L=[]; const up=s=>String(s||"").trim().toUpperCase();
+  L.push("TIEMPO DE INSTALACIÓN: "+(up(o.tiempo)||"A CONVENIR"));
+  if(Number(o.personas)>0) L.push("PERSONAL DESIGNADO: "+o.personas+" PERSONA"+(Number(o.personas)===1?"":"S"));
+  L.push("");
+  L.push("MÉTODO DE PAGO: "+(up(o.pago)||"A CONVENIR").replace(/\.$/,"")+".");
+  if(o.materiales) L.push("NO INCLUYE MATERIALES ELÉCTRICOS NECESARIOS PARA LA INSTALACIÓN (CABLECANAL, CAÑOS, CAJAS ESTANCO, ETC.).");
+  L.push(""); L.push("UBICACIONES:");
+  const ub=String(o.ubicaciones||"").split("\n").map(s=>s.trim()).filter(Boolean);
+  if(ub.length) ub.forEach(u=>L.push("- "+up(u))); else L.push("A DEFINIR");
+  L.push("");
+  if(Number(o.garantia)>0){
+    const g=Number(o.garantia); L.push("GARANTÍA DE "+(g%12===0?(g/12)+" AÑO"+(g/12===1?"":"S"):g+" MESES")+" POR FALLA DE EQUIPAMIENTO.");
+    L.push("** LA GARANTÍA NO CUBRE DAÑOS POR MAL USO DEL EQUIPO, GOLPES DE TENSIÓN NI TORMENTAS ELÉCTRICAS."+(o.fuentes?" LAS FUENTES DE ALIMENTACIÓN NO CUENTAN CON GARANTÍA.":""));
+  } else L.push("SIN GARANTÍA.");
+  const fin=[]; if(o.acceso) fin.push("ACCESO DIRECTO DESDE SMARTPHONE, TABLET O PC."); if(o.internet) fin.push("EL CLIENTE DEBE PROVEER SERVICIO DE INTERNET.");
+  if(fin.length){ L.push(""); fin.forEach(x=>L.push(x)); }
+  if(o.iva){ L.push(""); L.push("PRECIOS NO INCLUYEN IVA."); }
+  return L.join("\n");
+}
+function modalCondiciones(){
+  const o={...COND_DEF,...(S.cfg.condiciones||{}),ubicaciones:""};
+  const camaras=S.cart.items.filter(i=>/c[aá]mara|domo|bullet/i.test([i.desc,i.nombre,i.marca].filter(Boolean).join(" "))).reduce((a,i)=>a+(Number(i.cant)||0),0);
+  const pagoOtro=!PAGOS_COND.includes(o.pago);
+  const chk=(id,v,t)=>`<label class="row" style="gap:8px;font-size:14px;cursor:pointer;flex-wrap:nowrap"><input type="checkbox" id="${id}" ${v?"checked":""} style="width:auto"> <span>${t}</span></label>`;
+  modal(`<h2>Condiciones de instalación</h2>
+    <div class="muted" style="font-size:13.5px;margin-top:-4px">Completá los datos y se arma la leyenda para las notas. Lo que elijas queda guardado para la próxima cotización.</div>
+    <div class="fgrid">
+      <label class="f">Tiempo de instalación<input id="cdT" list="cdTs" value="${esc(o.tiempo)}"><datalist id="cdTs">${["1 DÍA","1-2 DÍAS","2-3 DÍAS","3-5 DÍAS","1 SEMANA","A CONVENIR"].map(x=>`<option value="${x}">`).join("")}</datalist></label>
+      <label class="f">Personal designado<select id="cdP">${[0,1,2,3,4].map(n=>`<option value="${n}" ${n===Number(o.personas)?"selected":""}>${n?n+" persona"+(n===1?"":"s"):"No mostrar"}</option>`).join("")}</select></label>
+      <label class="f full">Método de pago<select id="cdPg">${PAGOS_COND.map(p=>`<option ${p===o.pago?"selected":""}>${p}</option>`).join("")}<option value="otro" ${pagoOtro?"selected":""}>Otro (lo escribo yo)</option></select></label>
+      <label class="f full ${pagoOtro?"":"hide"}" id="cdPoW">Método de pago<input id="cdPo" value="${esc(pagoOtro?o.pago:"")}" placeholder="Ej.: 3 CUOTAS SIN INTERÉS"></label>
+      <label class="f">Garantía<select id="cdG">${[[0,"Sin garantía"],[3,"3 meses"],[6,"6 meses"],[12,"1 año"],[24,"2 años"]].map(([v,l])=>`<option value="${v}" ${v===Number(o.garantia)?"selected":""}>${l}</option>`).join("")}</select></label>
+      <label class="f full">Ubicaciones de las cámaras <span class="muted" style="font-weight:400">(opcional, una por renglón${camaras?` · esta cotización tiene ${camaras} cámara${camaras===1?"":"s"}`:""})</span><textarea id="cdU" rows="3" placeholder="Si lo dejás vacío dice «A DEFINIR».&#10;Ej.: Frente&#10;Cocina&#10;Patio trasero"></textarea></label>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:6px">
+      ${chk("cdF",o.fuentes,"Las fuentes de alimentación no tienen garantía")}
+      ${chk("cdM",o.materiales,"No incluye materiales eléctricos (cablecanal, caños, cajas estanco)")}
+      ${chk("cdA",o.acceso,"Acceso directo desde smartphone, tablet o PC")}
+      ${chk("cdI",o.internet,"El cliente debe proveer servicio de internet")}
+      ${chk("cdV",o.iva,"Precios no incluyen IVA")}
+    </div>
+    <label class="f">Así va a quedar (podés retocarlo)<textarea id="cdPrev" rows="12" style="font-size:12.5px;font-family:var(--mono,monospace)"></textarea></label>
+    <div class="row" style="justify-content:flex-end"><button data-close>Cancelar</button>${String(S.cart.notas||"").trim()?`<button id="cdAdd">Agregar debajo de las notas</button><button class="pri" id="cdRep">Reemplazar las notas</button>`:`<button class="pri" id="cdRep">Agregar a las notas</button>`}</div>`,
+  m=>{
+    const leer=()=>({tiempo:$("#cdT",m).value.trim(),personas:Number($("#cdP",m).value)||0,pago:$("#cdPg",m).value==="otro"?$("#cdPo",m).value.trim():$("#cdPg",m).value,garantia:Number($("#cdG",m).value)||0,
+      fuentes:$("#cdF",m).checked,materiales:$("#cdM",m).checked,acceso:$("#cdA",m).checked,internet:$("#cdI",m).checked,iva:$("#cdV",m).checked,ubicaciones:$("#cdU",m).value});
+    let gen=""; const prev=()=>{ const t=textoCondiciones(leer()); if($("#cdPrev",m).value===gen||!gen){ $("#cdPrev",m).value=t; } gen=t; };
+    m.querySelectorAll("input,select,textarea:not(#cdPrev)").forEach(x=>{ x.addEventListener("input",prev); x.addEventListener("change",prev); });
+    $("#cdPg",m).addEventListener("change",()=>{ $("#cdPoW",m).classList.toggle("hide",$("#cdPg",m).value!=="otro"); if($("#cdPg",m).value==="otro") $("#cdPo",m).focus(); });
+    prev();
+    const aplicar=reemplazar=>{ const txt=$("#cdPrev",m).value.trim(); if(!txt) return;
+      const actual=String(S.cart.notas||"").trim(); S.cart.notas=reemplazar||!actual?txt:actual+"\n\n"+txt;
+      const {ubicaciones,...guardar}=leer(); S.cfg.condiciones=guardar;
+      S.db.doc("config/general").update({condiciones:guardar}).catch(e=>console.error(e));
+      closeModal(); render(); toast("Condiciones agregadas a las notas"); };
+    $("#cdRep",m).onclick=()=>aplicar(true);
+    if($("#cdAdd",m)) $("#cdAdd",m).onclick=()=>aplicar(false);
+  },620);
 }
 /* ---------- Clientes ---------- */
 function modalCliente(c,after){
