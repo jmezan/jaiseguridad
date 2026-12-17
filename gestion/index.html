@@ -294,6 +294,10 @@ body.modoTec .app,body.modoTec .tabbar,body.modoTec .sheet{display:none!importan
 .firmaWrap canvas{display:block;width:100%;height:180px;touch-action:none;cursor:crosshair}
 .firmaHint{position:absolute;left:14px;bottom:10px;color:#9aa3b2;font-size:13px;pointer-events:none;border-top:1px solid #c9ced8;padding-top:4px;width:calc(100% - 28px)}
 .firmaWrap.firmado .firmaHint{opacity:.35}
+#cartPanel #cNotas{width:100%}
+.cart tr.filaNota td{border-top:0}
+.cart tr:has(+ tr.filaNota) td{border-bottom:0}
+.linkBtn{background:none;border:0;padding:0;color:var(--acc,#1f78c8);cursor:pointer;font-weight:500;text-decoration:underline;text-underline-offset:2px;min-height:0}
 .fotoGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
 .fotoIt{position:relative;display:block;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--bg);border:1px solid var(--line)}
 .fotoIt a{display:block;width:100%;height:100%}
@@ -1256,6 +1260,10 @@ function renderRes(){
   </div>`; }).join("") || `<div class="empty">Sin resultados para esa búsqueda.</div>`;
 }
 function addToCart(key){
+  if(S.agregarOpc){ const p0=S.catIdx.get(key); if(!p0) return; S.cart.opcionales=S.cart.opcionales||[];
+    const o=S.cart.opcionales.find(i=>(i.key||i.codigo)===key);
+    if(o) o.cant++; else S.cart.opcionales.push({key:p0.key,codigo:p0.codigo,marca:p0.marca,desc:p0.desc,cant:1,costo:p0.costo,precio:precioDe(p0),...(p0.foto?{foto:p0.foto}:{}),...(p0.propio?{propio:true}:{})});
+    toast("Agregado a opcionales"); renderRes(); renderCart(); return; }
   const p=S.catIdx.get(key); if(!p) return;
   const it=S.cart.items.find(i=>(i.key||i.codigo)===key);
   if(it) it.cant++; else S.cart.items.push({key:p.key,codigo:p.codigo,marca:p.marca,desc:p.desc,cant:1,costo:p.costo,precio:precioDe(p),...(p.foto?{foto:p.foto}:{}),...(p.propio?{propio:true}:{}),...(p.gelin?{prov:"gelin",usd:p.usd,tc:tcGelin()}:{})});
@@ -1276,11 +1284,11 @@ function renderCart(){
       <button class="sm" id="cNewCli">+ Cliente</button>
     </div>
     ${c.items.length?`<div class="tbl-wrap cards cart"><table><thead><tr><th></th><th>Producto</th><th class="r">Cant.</th><th class="r">P. unit.</th><th class="r">Subtotal</th><th></th></tr></thead><tbody>
-    ${c.items.map((i,k)=>`<tr><td style="width:46px">${fotoDe(i)?fotoImg(fotoDe(i),"cimg"):""}</td><td><div class="mono">${esc(i.codigo)}</div><div class="muted" style="font-size:12.5px">${esc(i.desc).slice(0,90)}</div>${S.showCost?`<div class="muted" style="font-size:12px">Costo ${money(i.costo)}${i.propio?` · <span class="pill p-info">Propio</span>`:""}</div>`:""}</td>
+    ${c.items.map((i,k)=>`<tr><td style="width:46px">${fotoDe(i)?fotoImg(fotoDe(i),"cimg"):""}</td><td><div class="mono">${esc(i.codigo)}</div><div class="muted" style="font-size:12.5px">${esc(i.desc).slice(0,90)}</div>${campoNota(i,"items",k)}${S.showCost?`<div class="muted" style="font-size:12px">Costo ${money(i.costo)}${i.propio?` · <span class="pill p-info">Propio</span>`:""}</div>`:""}</td>
       <td class="r"><input class="qty num" id="q${k}" data-k="${k}" data-f="cant" type="number" min="1" value="${i.cant}"></td>
       <td class="r"><input class="pu num" id="p${k}" data-k="${k}" data-f="precio" type="number" value="${i.precio}"></td>
       <td class="r num">${money(i.precio*i.cant)}</td>
-      <td><button class="ghost sm" data-del="${k}" aria-label="Quitar">✕</button></td></tr>`).join("")}
+      <td style="white-space:nowrap"><button class="ghost sm" data-aopc="${k}" title="Pasar a opcionales (no suma al total)" aria-label="Pasar a opcionales">⇣</button><button class="ghost sm" data-del="${k}" aria-label="Quitar">✕</button></td></tr>${filaNota(i,"items",k)}`).join("")}
     </tbody></table></div>
     <div class="row" style="margin-top:12px;justify-content:space-between">
       <label class="f">Descuento %<input id="cDesc" type="number" min="0" max="100" step="0.5" value="${c.descuento||0}" style="width:100px"></label>
@@ -1292,6 +1300,7 @@ function renderCart(){
       <span style="font-weight:600">Total</span><span class="big">${money(t.total)}</span>
       ${S.showCost?`<span class="muted">Costo proveedor</span><span class="muted">${money(t.costo)}</span><span class="muted">Ganancia</span><span style="color:var(--good);font-weight:700">${money(t.ganancia)} (${t.total?Math.round(t.ganancia/t.total*100):0}%)</span>`:""}
     </div>
+    ${seccionOpcionales()}
     <div class="spread" style="margin-top:12px;gap:8px;flex-wrap:wrap"><span style="font-weight:600;font-size:13.5px">Notas para el cliente</span><button class="sm" id="cCond" type="button">📋 Agregar condiciones de instalación</button></div>
     <textarea id="cNotas" rows="${Math.min(18,Math.max(2,String(c.notas||"").split("\n").length+1))}" style="margin-top:6px" placeholder="Ej.: Instalación no incluida. Entrega en 48 h.">${esc(c.notas)}</textarea>
     <div class="row" style="margin-top:14px;justify-content:flex-end">
@@ -1306,12 +1315,48 @@ function renderCart(){
   $("#cNewCli").onclick=()=>modalCliente(null,id=>{S.cart.clienteId=id; S.cliQ=""; renderCart();});
   box.querySelectorAll("input[data-k]").forEach(inp=>inp.onchange=e=>{ const i=S.cart.items[+e.target.dataset.k]; const v=e.target.dataset.f==="precio"?Math.round(Number(e.target.value)||0):Math.max(1,Math.round(Number(e.target.value)||0)); i[e.target.dataset.f]=v; renderCart(); });
   box.querySelectorAll("[data-del]").forEach(b=>b.onclick=()=>{ S.cart.items.splice(+b.dataset.del,1); $("#nCart").textContent=S.cart.items.length; renderRes(); renderCart(); });
+  bindOpcionales(box);
   const d=$("#cDesc"); if(d){ d.onchange=e=>{S.cart.descuento=Math.min(100,Math.max(0,Number(e.target.value)||0)); renderCart();};
     $("#cVal").onchange=e=>S.cart.validez=Math.max(1,Number(e.target.value)||7);
     $("#cNotas").oninput=e=>S.cart.notas=e.target.value;
     $("#cCond").onclick=modalCondiciones;
     $("#cSave").onclick=guardarCot;
     $("#cVenta").onclick=()=>{ if(!S.cart.clienteId){ toast("Elegí un cliente antes de registrar la venta."); $("#cCliQ")?.focus(); return; } const c=cartAsCot(); delete c.numero; c._desdeCarrito=true; modalPedido(c,true); }; $("#cPdf").onclick=()=>pdfCot(cartAsCot()); $("#cCopy").onclick=()=>copiarCot(cartAsCot()); }
+}
+/* aclaración por producto: se muestra debajo de la descripción en el PDF y en WhatsApp */
+function campoNota(i,lista,k){
+  return i.nota!==undefined?"":`<button type="button" class="linkBtn" data-nadd="${lista}" data-nk="${k}" style="font-size:12px;margin-top:2px">✎ Agregar aclaración</button>`;
+}
+function filaNota(i,lista,k){
+  return i.nota===undefined?"":`<tr class="filaNota"><td colspan="6" style="padding-top:0"><label class="row" style="gap:6px;flex-wrap:nowrap;font-size:12.5px"><span class="muted" style="white-space:nowrap">✎ Aclaración</span><input class="itNota" data-nl="${lista}" data-nk="${k}" value="${esc(i.nota)}" placeholder="Ej.: modelo para exterior" maxlength="160" style="flex:1;font-size:13px;padding:6px 9px"></label></td></tr>`;
+}
+function seccionOpcionales(){
+  const o=S.cart.opcionales||[]; const tot=o.reduce((a,i)=>a+i.precio*i.cant,0);
+  return `<div class="panel" style="margin-top:12px;display:flex;flex-direction:column;gap:8px;padding:12px 14px;border-style:dashed">
+    <div class="spread" style="gap:8px;flex-wrap:wrap"><div><b style="font-size:14.5px">Opcionales</b> <span class="muted" style="font-size:12.5px">· no suman al total</span></div>
+      <button class="sm ${S.agregarOpc?"pri":""}" id="cOpcMode" type="button">${S.agregarOpc?"✓ Listo, volver a la cotización":"+ Agregar opcionales desde la lista"}</button></div>
+    ${S.agregarOpc?`<div class="banner info" style="margin:0">Los productos que agregues ahora van a <b>Opcionales</b>. Cuando termines, tocá «Listo».</div>`:""}
+    ${o.length?`<div class="tbl-wrap cards cart"><table><tbody>${o.map((i,k)=>`<tr><td style="width:46px">${fotoDe(i)?fotoImg(fotoDe(i),"cimg"):""}</td><td><div class="mono">${esc(i.codigo)}</div><div class="muted" style="font-size:12.5px">${esc(i.desc).slice(0,90)}</div>${campoNota(i,"opcionales",k)}</td>
+      <td class="r"><input class="qty num" data-ok="${k}" data-f="cant" type="number" min="1" value="${i.cant}"></td>
+      <td class="r"><input class="pu num" data-ok="${k}" data-f="precio" type="number" value="${i.precio}"></td>
+      <td class="r num muted">${money(i.precio*i.cant)}</td>
+      <td style="white-space:nowrap"><button class="ghost sm" data-asum="${k}" title="Sumar al total de la cotización" aria-label="Sumar al total">⇡</button><button class="ghost sm" data-odel="${k}" aria-label="Quitar">✕</button></td></tr>${filaNota(i,"opcionales",k)}`).join("")}</tbody></table></div>
+      <div class="muted" style="font-size:12.5px;text-align:right">Si el cliente los suma todos: ${money(tot)} más</div>`
+    :`<div class="muted" style="font-size:12.5px">Para ofrecer otras opciones (por ejemplo otro modelo de cámara) sin que sumen al total. También podés pasar un producto de arriba con el botón ⇣.</div>`}
+  </div>`;
+}
+function bindOpcionales(box){
+  const o=()=>S.cart.opcionales=S.cart.opcionales||[];
+  const m=$("#cOpcMode"); if(m) m.onclick=()=>{ S.agregarOpc=!S.agregarOpc; renderRes(); renderCart(); if(S.agregarOpc) toast("Ahora los productos que agregues van a Opcionales"); };
+  box.querySelectorAll("[data-aopc]").forEach(b=>b.onclick=()=>{ const [it]=S.cart.items.splice(+b.dataset.aopc,1); o().push(it); $("#nCart").textContent=S.cart.items.length; renderRes(); renderCart(); toast("Pasado a opcionales"); });
+  box.querySelectorAll("[data-asum]").forEach(b=>b.onclick=()=>{ const [it]=o().splice(+b.dataset.asum,1); S.cart.items.push(it); $("#nCart").textContent=S.cart.items.length; renderRes(); renderCart(); toast("Sumado al total"); });
+  box.querySelectorAll("[data-odel]").forEach(b=>b.onclick=()=>{ o().splice(+b.dataset.odel,1); renderRes(); renderCart(); });
+  box.querySelectorAll("input[data-ok]").forEach(inp=>inp.onchange=e=>{ const i=o()[+e.target.dataset.ok]; i[e.target.dataset.f]=e.target.dataset.f==="precio"?Math.round(Number(e.target.value)||0):Math.max(1,Math.round(Number(e.target.value)||0)); renderCart(); });
+  box.querySelectorAll("[data-nadd]").forEach(b=>b.onclick=()=>{ const l=b.dataset.nadd==="opcionales"?o():S.cart.items; l[+b.dataset.nk].nota=""; renderCart();
+    const x=$(`#cartPanel input[data-nl="${b.dataset.nadd}"][data-nk="${b.dataset.nk}"]`); if(x) x.focus(); });
+  box.querySelectorAll("input.itNota").forEach(inp=>{ const it=()=>(inp.dataset.nl==="opcionales"?o():S.cart.items)[+inp.dataset.nk];
+    inp.oninput=()=>{ const i=it(); if(i) i.nota=inp.value; };
+    inp.onblur=()=>{ const i=it(); if(i&&!String(i.nota||"").trim()){ delete i.nota; setTimeout(renderCart,0); } }; });
 }
 /* buscador de clientes de la cotización */
 function bindCliCombo(){
@@ -1337,8 +1382,8 @@ function bindCliCombo(){
   };
   list.onmousedown=e=>{ const o=e.target.closest("[data-id]"); if(o){ e.preventDefault(); pick(o.dataset.id); } };
 }
-function resetCart(){ S.cart={id:null,clienteId:"",items:[],descuento:0,notas:"",validez:null}; S.cliQ=""; }
-function cartAsCot(){ const t=cartTotals(); const ex=S.cotiz.find(x=>x.id===S.cart.id); return {numero:ex?ex.numero:nextNum(S.cotiz),fecha:ex?ex.fecha:new Date().toISOString(),clienteId:S.cart.clienteId,items:S.cart.items.map(i=>({...i})),descuento:S.cart.descuento||0,subtotal:t.sub,total:t.total,costo:t.costo,notas:S.cart.notas||"",validez:S.cart.validez??S.cfg.validez,margen:S.cfg.margen}; }
+function resetCart(){ S.cart={id:null,clienteId:"",items:[],opcionales:[],descuento:0,notas:"",validez:null}; S.cliQ=""; S.agregarOpc=false; }
+function cartAsCot(){ const t=cartTotals(); const ex=S.cotiz.find(x=>x.id===S.cart.id); return {numero:ex?ex.numero:nextNum(S.cotiz),fecha:ex?ex.fecha:new Date().toISOString(),clienteId:S.cart.clienteId,items:S.cart.items.map(i=>({...i})),opcionales:(S.cart.opcionales||[]).map(i=>({...i})),descuento:S.cart.descuento||0,subtotal:t.sub,total:t.total,costo:t.costo,notas:S.cart.notas||"",validez:S.cart.validez??S.cfg.validez,margen:S.cfg.margen}; }
 async function guardarCot(){
   if(!S.cart.clienteId){ toast("Elegí un cliente antes de guardar."); $("#cCliQ")?.focus(); return; }
   const data=cartAsCot(); const id=S.cart.id;
@@ -1368,13 +1413,16 @@ async function actualizarPedidoDesdeCot(p,c){
     toast(`Pedido ${pedNum(p.numero)} y cuenta corriente actualizados: ${money(antes)} → ${money(ahora)}`+(nuevos.length&&(p.provEnviado||p.gelinEnviado)?`. Ojo: agregaste ${nuevos.length} producto${nuevos.length===1?"":"s"}; revisá si hay que pedírselo${nuevos.length===1?"":"s"} al proveedor.`:""),7000);
   }
 }
-function editarCot(c){ S.cart={id:c.id,clienteId:c.clienteId,items:(c.items||[]).map(i=>({...i})),descuento:c.descuento||0,notas:c.notas||"",validez:c.validez}; location.hash="cotizador"; render(); }
-function duplicarCot(c){ S.cart={id:null,clienteId:c.clienteId,items:(c.items||[]).map(i=>{ const p=S.catIdx.get(i.key||i.codigo); const pv=precioDe(p); return {...i,costo:p?p.costo:i.costo,precio:pv>0?pv:i.precio,...(p&&p.foto?{foto:p.foto}:{})}; }),descuento:c.descuento||0,notas:c.notas||"",validez:null}; location.hash="cotizador"; render(); toast("Copiada con precios de la lista actual"); }
+function editarCot(c){ S.agregarOpc=false; S.cart={id:c.id,clienteId:c.clienteId,items:(c.items||[]).map(i=>({...i})),opcionales:(c.opcionales||[]).map(i=>({...i})),descuento:c.descuento||0,notas:c.notas||"",validez:c.validez}; location.hash="cotizador"; render(); }
+function duplicarCot(c){ const act=i=>{ const p=S.catIdx.get(i.key||i.codigo); const pv=precioDe(p); return {...i,costo:p?p.costo:i.costo,precio:pv>0?pv:i.precio,...(p&&p.foto?{foto:p.foto}:{})}; }; S.agregarOpc=false;
+  S.cart={id:null,clienteId:c.clienteId,items:(c.items||[]).map(act),opcionales:(c.opcionales||[]).map(act),descuento:c.descuento||0,notas:c.notas||"",validez:null}; location.hash="cotizador"; render(); toast("Copiada con precios de la lista actual"); }
 function textoCot(c){
   const cli=S.clientes.find(x=>x.id===c.clienteId);
   return `*${S.cfg.empresa}* – Presupuesto ${cotN(c)}\n${cli?"Cliente: "+cli.nombre+"\n":""}Fecha: ${fdate(c.fecha)}\n\n`+
-    c.items.map(i=>`• ${i.cant} x ${i.codigo} – ${i.desc.slice(0,70)}\n   ${money(i.precio)} c/u = ${money(i.precio*i.cant)}`).join("\n")+
-    `\n\n${c.descuento?`Subtotal: ${money(c.subtotal)}\nDescuento ${c.descuento}%: −${money(c.subtotal-c.total)}\n`:""}*TOTAL: ${money(c.total)}*\nValidez: ${c.validez} días.${c.notas?"\n"+c.notas:""}\n${S.cfg.pie||""}`;
+    c.items.map(i=>`• ${i.cant} x ${i.codigo} – ${i.desc.slice(0,70)}${i.nota?`\n   _${i.nota}_`:""}\n   ${money(i.precio)} c/u = ${money(i.precio*i.cant)}`).join("\n")+
+    `\n\n${c.descuento?`Subtotal: ${money(c.subtotal)}\nDescuento ${c.descuento}%: −${money(c.subtotal-c.total)}\n`:""}*TOTAL: ${money(c.total)}*`+
+    ((c.opcionales||[]).length?`\n\n*OPCIONALES (no incluidos en el total):*\n`+c.opcionales.map(i=>`• ${i.cant} x ${i.codigo} – ${i.desc.slice(0,70)}${i.nota?`\n   _${i.nota}_`:""}\n   ${money(i.precio)} c/u = ${money(i.precio*i.cant)}`).join("\n"):"")+
+    `\nValidez: ${c.validez} días.${c.notas?"\n"+c.notas:""}\n${S.cfg.pie||""}`;
 }
 async function copiarCot(c){ try{ await navigator.clipboard.writeText(textoCot(c)); toast("Copiado. Pegalo en WhatsApp o en un mail."); }catch(e){ modalTexto("Copiá este texto",textoCot(c)); } }
 let pdfLibs=null;
@@ -1405,7 +1453,7 @@ async function pdfCot(c,soloBlob){
     const off=conFotos?1:0;
     const cs={[0+off]:{cellWidth:32},[2+off]:{halign:"right",cellWidth:13},[3+off]:{halign:"right",cellWidth:26},[4+off]:{halign:"right",cellWidth:26}};
     if(conFotos) cs[0]={cellWidth:17};
-    doc.autoTable({startY:y,head:[[...(conFotos?[""]:[]),"Código","Descripción","Cant.","P. unitario","Subtotal"]],body:c.items.map(i=>[...(conFotos?[""]:[]),i.codigo,(i.marca?i.marca+" · ":"")+i.desc,i.cant,money(i.precio),money(i.precio*i.cant)]),
+    doc.autoTable({startY:y,head:[[...(conFotos?[""]:[]),"Código","Descripción","Cant.","P. unitario","Subtotal"]],body:c.items.map(i=>[...(conFotos?[""]:[]),i.codigo,(i.marca?i.marca+" · ":"")+i.desc+(i.nota?"\n» "+i.nota:""),i.cant,money(i.precio),money(i.precio*i.cant)]),
       styles:{fontSize:8.5,cellPadding:2,valign:"middle",minCellHeight:conFotos?16:0},headStyles:{fillColor:[52,71,140],textColor:[255,255,255],minCellHeight:0},columnStyles:cs,
       didDrawCell:d=>{ if(!conFotos||d.section!=="body"||d.column.index!==0) return; const it=c.items[d.row.index]; const u=it&&fotoDe(it)&&S.fotos.get(fotoDe(it)); if(!u) return;
         const s=Math.min(d.cell.width,d.cell.height)-3; try{ doc.addImage(u,"JPEG",d.cell.x+(d.cell.width-s)/2,d.cell.y+(d.cell.height-s)/2,s,s); }catch(e){} }});
@@ -1413,6 +1461,12 @@ async function pdfCot(c,soloBlob){
     const line=(l,v,b)=>{ doc.setFont("helvetica",b?"bold":"normal"); doc.text(l,W-60,y); doc.text(v,W-14,y,{align:"right"}); y+=b?7:5; };
     if(c.descuento){ line("Subtotal",money(c.subtotal)); line("Descuento "+c.descuento+"%","− "+money(c.subtotal-c.total)); }
     doc.setFontSize(13); line("TOTAL",money(c.total),true); doc.setFontSize(9); doc.setFont("helvetica","normal");
+    if((c.opcionales||[]).length){ y+=3; if(y>255){ doc.addPage(); y=18; }
+      doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(52,71,140); doc.text("OPCIONALES",14,y);
+      doc.setFont("helvetica","normal"); doc.setFontSize(8.5); doc.setTextColor(90,95,105); doc.text("No incluidos en el total. Se suman solo si los elegís.",14+doc.getTextWidth("OPCIONALES   ")*10.5/8.5,y); doc.setTextColor(20,27,45);
+      doc.autoTable({startY:y+2.5,head:[["Código","Descripción","Cant.","P. unitario","Subtotal"]],body:c.opcionales.map(i=>[i.codigo,(i.marca?i.marca+" · ":"")+i.desc+(i.nota?"\n» "+i.nota:""),i.cant,money(i.precio),money(i.precio*i.cant)]),
+        styles:{fontSize:8.5,cellPadding:2,valign:"middle"},headStyles:{fillColor:[236,240,248],textColor:[52,71,140]},columnStyles:{0:{cellWidth:32},2:{halign:"right",cellWidth:13},3:{halign:"right",cellWidth:26},4:{halign:"right",cellWidth:26}}});
+      y=doc.lastAutoTable.finalY+4; doc.setFontSize(9); doc.setFont("helvetica","normal"); }
     const notes=[c.notas,S.cfg.pie].filter(Boolean).join("\n"); if(notes){ y+=4; doc.splitTextToSize(notes,W-28).forEach(l=>{ if(y>285){ doc.addPage(); y=16; } doc.text(l,14,y); y+=4; }); }
     const blob=doc.output("blob");
     if(soloBlob) return blob;
@@ -1875,11 +1929,14 @@ function modalPedidoCreado(p){
 }
 function modalPedido(c,directa){
   modal(`<h2>${directa?"Registrar venta directa":"Pasar "+cotN(c)+" a pedido"}</h2>
-    <p class="muted" style="margin:0">Se crea el pedido para <b>${esc(cliNombre(c.clienteId))}</b> por <b>${money(c.total)}</b> y se carga como deuda en su cuenta corriente.</p>
+    <p class="muted" style="margin:0">Se crea el pedido para <b>${esc(cliNombre(c.clienteId))}</b> por <b>${money(c.total)}</b>${(c.opcionales||[]).length?" (sin opcionales)":""} y se carga como deuda en su cuenta corriente.</p>
     <label class="f">Fecha<input type="date" id="mpFecha" value="${today()}"></label>
     ${directa?`<label class="f">Estado<select id="mpEst"><option value="entregado">Entregado</option><option value="pendiente">Pendiente</option><option value="preparando">En preparación</option></select></label>`:""}
     <label class="f">${directa?"Cobrado (si ya te pagó, poné el total)":"Seña / pago recibido (opcional)"}<input type="number" id="mpSena" min="0" placeholder="0"></label>
     ${true?`<label class="f">Medio de cobro<select id="mpMed"><option>Efectivo</option><option>Transferencia</option><option>Mercado Pago</option><option>Tarjeta</option><option>Cheque</option></select></label>`:""}
+    ${(c.opcionales||[]).length?`<div class="panel" style="display:flex;flex-direction:column;gap:6px;padding:12px 14px"><b style="font-size:14px">¿El cliente eligió algún opcional?</b><span class="muted" style="font-size:12.5px;margin-top:-4px">Los que tildes se suman al pedido y al total.</span>
+      ${c.opcionales.map((i,k)=>`<label class="row" style="gap:8px;cursor:pointer;flex-wrap:nowrap;font-size:14px"><input type="checkbox" data-mpo="${k}" style="width:auto"> <span style="flex:1">${i.cant} × ${esc(i.codigo)} – ${esc(String(i.desc||"").slice(0,60))}</span><b class="num">${money(i.precio*i.cant)}</b></label>`).join("")}
+      <div class="muted" style="font-size:13px" id="mpOpTot"></div></div>`:""}
     <label class="f">Notas internas<textarea id="mpNotas" rows="2"></textarea></label>
     <div class="panel" style="display:flex;flex-direction:column;gap:8px;padding:12px 14px">
       <label class="row" style="gap:8px;cursor:pointer;font-weight:600;flex-wrap:nowrap"><input type="checkbox" id="mpAg" style="width:auto"> 📅 Agregar también a la agenda</label>
@@ -1891,22 +1948,27 @@ function modalPedido(c,directa){
       </div></div>
     <div class="row" style="justify-content:flex-end"><button data-close>Cancelar</button><button class="pri" id="mpOk">Crear pedido</button></div>`,
   m=>{ $("#mpAg",m).onchange=e=>$("#mpAgBox",m).classList.toggle("hide",!e.target.checked);
+    const opElegidos=()=>(c.opcionales||[]).filter((_,k)=>{ const x=m.querySelector(`[data-mpo="${k}"]`); return x&&x.checked; });
+    const factor=1-(Number(c.descuento)||0)/100;
+    const calc=()=>{ const el=opElegidos(); const extra=Math.round(el.reduce((a,i)=>a+i.precio*i.cant,0)*factor); return {el,extra,total:Math.round(Number(c.total)||0)+extra}; };
+    m.querySelectorAll("[data-mpo]").forEach(x=>x.onchange=()=>{ const r=calc(); $("#mpOpTot",m).innerHTML=r.el.length?`Total del pedido: <b>${money(r.total)}</b>${c.descuento?` (con el ${c.descuento}% de descuento)`:""}`:""; });
     $("#mpOk",m).onclick=async()=>{
     const agd=$("#mpAg",m).checked?{fecha:$("#mpAgF",m).value||today(),hora:$("#mpAgH",m).value||"09:00",tipo:$("#mpAgT",m).value}:null;
     const fecha=new Date($("#mpFecha",m).value+"T12:00:00").toISOString(); const sena=Math.round(Number($("#mpSena",m).value)||0);
     const pref=S.db.collection("pedidos").doc(); const numero=nextNum(S.pedidos);
-    const ped={numero,fecha,clienteId:c.clienteId,cotizacionId:c.id||null,items:c.items,total:c.total,costo:c.costo||0,estado:directa?$("#mpEst",m).value:"pendiente",notas:$("#mpNotas",m).value||""};
+    const op=calc(); const itemsP=[...(c.items||[]),...op.el.map(i=>({...i}))], totalP=op.total, costoP=(Number(c.costo)||0)+op.el.reduce((a,i)=>a+(Number(i.costo)||0)*i.cant,0);
+    const ped={numero,fecha,clienteId:c.clienteId,cotizacionId:c.id||null,items:itemsP,total:totalP,costo:costoP,estado:directa?$("#mpEst",m).value:"pendiente",notas:$("#mpNotas",m).value||""};
     if(directa) ped.origen="directa";
     let pagoP=null;
     const ok=await write(async()=>{
       await pref.set(ped);
-      await S.db.collection("movimientos").doc().set({clienteId:c.clienteId,fecha,tipo:"cargo",concepto:directa?"Venta directa "+pedNum(numero):"Pedido "+pedNum(numero)+" ("+cotN(c)+")",importe:c.total,pedidoId:pref.id});
+      await S.db.collection("movimientos").doc().set({clienteId:c.clienteId,fecha,tipo:"cargo",concepto:directa?"Venta directa "+pedNum(numero):"Pedido "+pedNum(numero)+" ("+cotN(c)+")",importe:totalP,pedidoId:pref.id});
       if(sena>0){ const r=S.db.collection("movimientos").doc(); pagoP={clienteId:c.clienteId,fecha,tipo:"pago",concepto:(directa?"Cobro venta ":"Seña pedido ")+pedNum(numero),importe:sena,medio:$("#mpMed",m).value,pedidoId:pref.id}; await r.set(pagoP); pagoP.id=r.id; }
-      if(c.id) await S.db.doc("cotizaciones/"+c.id).update({estado:"aceptada",pedidoId:pref.id});
+      if(c.id) await S.db.doc("cotizaciones/"+c.id).update({estado:"aceptada",pedidoId:pref.id,...(op.el.length?{items:itemsP,opcionales:(c.opcionales||[]).filter(i=>!op.el.includes(i)),subtotal:(Number(c.subtotal)||0)+op.el.reduce((a,i)=>a+i.precio*i.cant,0),total:totalP,costo:costoP}:{})});
     },(directa?"Venta ":"Pedido ")+pedNum(numero)+" registrada".replace("registrada",directa?"registrada":"creado"));
     if(ok){ if(agd) colaModal(()=>abrirTrabajoPedido({...ped,id:pref.id},agd)); closeModal(); if(directa){ $("#v-pedidos").dataset.f="todos"; if(c._desdeCarrito) resetCart(); } location.hash="pedidos";
       const seguir=()=>{ if(provsDe(ped).length) modalPedidoCreado({...ped,id:pref.id}); };
-      if(pagoP) setTimeout(()=>ofrecerRecibo(pagoP,seguir,{numero,total:c.total,cot:c}),50); else seguir(); }
+      if(pagoP) setTimeout(()=>ofrecerRecibo(pagoP,seguir,{numero,total:totalP,cot:c}),50); else seguir(); }
   }; });
 }
 function rPedidos(el){
