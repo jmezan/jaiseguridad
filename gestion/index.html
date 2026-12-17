@@ -1575,13 +1575,29 @@ async function vincularXubio(){
       await S.db.doc("cotizaciones/"+c.id).update({clienteId:cli.id}); }
   }catch(e){ console.error(e); } finally{ vinculando=false; }
 }
+// busca en todas las cotizaciones (activas y archivadas) por nombre del cliente o por número
+function buscarCot(q){
+  const n=norm(q).trim(); if(!n) return null; const dig=/^[#n°º\s-]*\d+$/.test(n)?String(Number(n.replace(/\D/g,""))):"";
+  return S.cotiz.filter(c=>{
+    const nom=norm([cliNombre(c.clienteId),c.clienteNombre,c.xubioCliente].filter(Boolean).join(" "));
+    if(nom.includes(n)||norm(cotN(c)).includes(n)) return true;
+    return dig&&(String(Number(c.numero))===dig||String(Number(c.xubioNum))===dig);
+  }).sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha)));
+}
 function rCotizaciones(el){
   precargarPdf();
   const act=cotActivas(), nArch=cotArchivadas().length;
   el.innerHTML=`<div class="head"><div><h1>Cotizaciones</h1><div class="muted">Pendientes, enviadas y aceptadas. Las rechazadas y vencidas pasan solas al <a href="#archivo">archivo</a>.</div></div><div class="row"><button id="cxBtn" class="hide" title="Excel exportado del listado de presupuestos de Xubio">Importar de Xubio (Excel)</button><input type="file" id="cxFile" accept=".xlsx,.xls,.csv" class="hide"><a href="#archivo"><button>Archivo (${nArch})</button></a><a href="#cotizador"><button class="pri">Nueva cotización</button></a></div></div>
   ${bannerCambios()}
-  <div class="panel">${act.length?tablaCot(act):`<div class="empty">${S.cotiz.length?"No hay cotizaciones activas.":"Todavía no hay cotizaciones guardadas."}</div>`}</div>`;
-  bindCotTable(el);
+  <div class="row" style="flex-wrap:nowrap"><input type="search" id="cxQ" value="${esc(S.cotQ||"")}" placeholder="🔎 Buscar por cliente o N° de cotización…" autocomplete="off" style="flex:1;max-width:520px"></div>
+  <div class="panel" id="cxPanel"></div>`;
+  const pintarCot=()=>{ const p=$("#cxPanel",el); const r=buscarCot(S.cotQ);
+    p.innerHTML=r?(r.length?`<div class="muted" style="font-size:13px;margin-bottom:8px">${r.length} resultado${r.length===1?"":"s"} (activas y archivadas)</div>`+tablaCot(r):`<div class="empty">No encontré cotizaciones con «${esc(S.cotQ)}».</div>`)
+      :(act.length?tablaCot(act):`<div class="empty">${S.cotiz.length?"No hay cotizaciones activas.":"Todavía no hay cotizaciones guardadas."}</div>`);
+    bindCotTable(p); };
+  pintarCot();
+  bindBannerCambios(el);
+  $("#cxQ",el).oninput=e=>{ S.cotQ=e.target.value; pintarCot(); };
   $("#cxBtn",el).onclick=()=>$("#cxFile",el).click();
   $("#cxFile",el).onchange=e=>{ const f=e.target.files[0]; if(f) importarCotXubio(f); e.target.value=""; };
 }
@@ -1754,6 +1770,14 @@ function modalVentaDirecta(){
       <label class="f">Medio de cobro<select id="vdMed"><option>Efectivo</option><option>Transferencia</option><option>Mercado Pago</option><option>Tarjeta</option><option>Cheque</option></select></label>
       <label class="f full">Notas internas<textarea id="vdNotas" rows="2"></textarea></label>
     </div>
+    <div class="panel" style="display:flex;flex-direction:column;gap:8px;padding:12px 14px">
+      <label class="row" style="gap:8px;cursor:pointer;font-weight:600;flex-wrap:nowrap"><input type="checkbox" id="vdAg" style="width:auto"> 📅 Agregar también a la agenda</label>
+      <div class="fgrid hide" id="vdAgBox">
+        <label class="f">Día<input type="date" id="vdAgF" value="${today()}"></label>
+        <label class="f">Hora<input type="time" id="vdAgH" value="09:00"></label>
+        <label class="f full">Tipo de servicio<select id="vdAgT">${TIPOS_AG.map(x=>`<option ${x==="Instalación"?"selected":""}>${x}</option>`).join("")}</select></label>
+        <div class="muted full" style="font-size:12.5px">Después de crear el pedido se abre el trabajo ya completo para que elijas los instaladores y lo guardes.</div>
+      </div></div>
     <div class="row" style="justify-content:flex-end"><button data-close>Cancelar</button><button class="pri" id="vdOk">Registrar venta</button></div>`,
   m=>{
     const tot=()=>{ const t=lineas.reduce((a,l)=>a+(Number(l.precio)||0)*(Number(l.cant)||0),0), c=lineas.reduce((a,l)=>a+(Number(l.costo)||0)*(Number(l.cant)||0),0);
@@ -1770,7 +1794,9 @@ function modalVentaDirecta(){
     draw();
     $("#vdAdd",m).onclick=()=>{ lineas.push({desc:"",cant:1,precio:"",costo:""}); draw(); m.querySelector(`#vdLin tr:last-child input`).focus(); };
     $("#vdCli",m).focus();
+    $("#vdAg",m).onchange=e=>$("#vdAgBox",m).classList.toggle("hide",!e.target.checked);
     $("#vdOk",m).onclick=async()=>{
+      const agd=$("#vdAg",m).checked?{fecha:$("#vdAgF",m).value||today(),hora:$("#vdAgH",m).value||"09:00",tipo:$("#vdAgT",m).value}:null;
       const nom=$("#vdCli",m).value.trim(); if(!nom){ toast("Escribí el cliente."); $("#vdCli",m).focus(); return; }
       const its=lineas.filter(l=>String(l.desc).trim()&&Number(l.precio)).map(l=>({key:"V:"+Math.random().toString(36).slice(2,9),codigo:String(l.desc).trim().slice(0,80),desc:String(l.desc).trim(),cant:Math.max(1,Math.round(Number(l.cant)||1)),precio:Math.round(Number(l.precio)||0),costo:Math.max(0,Math.round(Number(l.costo)||0)),propio:true}));
       if(!its.length){ toast("Cargá al menos un renglón con descripción y precio."); return; }
@@ -1784,7 +1810,7 @@ function modalVentaDirecta(){
         await S.db.collection("movimientos").doc().set({clienteId:cli.id,fecha,tipo:"cargo",concepto:"Venta directa "+pedNum(numero),importe:total,pedidoId:pref.id});
         if(cob>0){ const r=S.db.collection("movimientos").doc(); pagoVD={clienteId:cli.id,fecha,tipo:"pago",concepto:"Cobro venta "+pedNum(numero),importe:cob,medio:$("#vdMed",m).value,pedidoId:pref.id}; await r.set(pagoVD); pagoVD.id=r.id; }
       },"Venta "+pedNum(numero)+" registrada");
-      if(ok){ closeModal(); $("#v-pedidos").dataset.f="todos"; render(); if(pagoVD) ofrecerRecibo(pagoVD,null,{numero,total,clienteNombre:cli.nombre}); }
+      if(ok){ if(agd) colaModal(()=>abrirTrabajoPedido({numero,clienteId:cli.id,items:its,id:pref.id},agd)); closeModal(); $("#v-pedidos").dataset.f="todos"; render(); if(pagoVD) ofrecerRecibo(pagoVD,null,{numero,total,clienteNombre:cli.nombre}); }
     };
   },820);
 }
@@ -1855,8 +1881,18 @@ function modalPedido(c,directa){
     <label class="f">${directa?"Cobrado (si ya te pagó, poné el total)":"Seña / pago recibido (opcional)"}<input type="number" id="mpSena" min="0" placeholder="0"></label>
     ${true?`<label class="f">Medio de cobro<select id="mpMed"><option>Efectivo</option><option>Transferencia</option><option>Mercado Pago</option><option>Tarjeta</option><option>Cheque</option></select></label>`:""}
     <label class="f">Notas internas<textarea id="mpNotas" rows="2"></textarea></label>
+    <div class="panel" style="display:flex;flex-direction:column;gap:8px;padding:12px 14px">
+      <label class="row" style="gap:8px;cursor:pointer;font-weight:600;flex-wrap:nowrap"><input type="checkbox" id="mpAg" style="width:auto"> 📅 Agregar también a la agenda</label>
+      <div class="fgrid hide" id="mpAgBox">
+        <label class="f">Día<input type="date" id="mpAgF" value="${today()}"></label>
+        <label class="f">Hora<input type="time" id="mpAgH" value="09:00"></label>
+        <label class="f full">Tipo de servicio<select id="mpAgT">${TIPOS_AG.map(x=>`<option ${x==="Instalación"?"selected":""}>${x}</option>`).join("")}</select></label>
+        <div class="muted full" style="font-size:12.5px">Después de crear el pedido se abre el trabajo ya completo para que elijas los instaladores y lo guardes.</div>
+      </div></div>
     <div class="row" style="justify-content:flex-end"><button data-close>Cancelar</button><button class="pri" id="mpOk">Crear pedido</button></div>`,
-  m=>{ $("#mpOk",m).onclick=async()=>{
+  m=>{ $("#mpAg",m).onchange=e=>$("#mpAgBox",m).classList.toggle("hide",!e.target.checked);
+    $("#mpOk",m).onclick=async()=>{
+    const agd=$("#mpAg",m).checked?{fecha:$("#mpAgF",m).value||today(),hora:$("#mpAgH",m).value||"09:00",tipo:$("#mpAgT",m).value}:null;
     const fecha=new Date($("#mpFecha",m).value+"T12:00:00").toISOString(); const sena=Math.round(Number($("#mpSena",m).value)||0);
     const pref=S.db.collection("pedidos").doc(); const numero=nextNum(S.pedidos);
     const ped={numero,fecha,clienteId:c.clienteId,cotizacionId:c.id||null,items:c.items,total:c.total,costo:c.costo||0,estado:directa?$("#mpEst",m).value:"pendiente",notas:$("#mpNotas",m).value||""};
@@ -1868,7 +1904,7 @@ function modalPedido(c,directa){
       if(sena>0){ const r=S.db.collection("movimientos").doc(); pagoP={clienteId:c.clienteId,fecha,tipo:"pago",concepto:(directa?"Cobro venta ":"Seña pedido ")+pedNum(numero),importe:sena,medio:$("#mpMed",m).value,pedidoId:pref.id}; await r.set(pagoP); pagoP.id=r.id; }
       if(c.id) await S.db.doc("cotizaciones/"+c.id).update({estado:"aceptada",pedidoId:pref.id});
     },(directa?"Venta ":"Pedido ")+pedNum(numero)+" registrada".replace("registrada",directa?"registrada":"creado"));
-    if(ok){ closeModal(); if(directa){ $("#v-pedidos").dataset.f="todos"; if(c._desdeCarrito) resetCart(); } location.hash="pedidos";
+    if(ok){ if(agd) colaModal(()=>abrirTrabajoPedido({...ped,id:pref.id},agd)); closeModal(); if(directa){ $("#v-pedidos").dataset.f="todos"; if(c._desdeCarrito) resetCart(); } location.hash="pedidos";
       const seguir=()=>{ if(provsDe(ped).length) modalPedidoCreado({...ped,id:pref.id}); };
       if(pagoP) setTimeout(()=>ofrecerRecibo(pagoP,seguir,{numero,total:c.total,cot:c}),50); else seguir(); }
   }; });
@@ -3922,7 +3958,20 @@ function modalOT(id){
 }
 
 function modal(html,bind,ancho){ const root=$("#modalRoot"); root.innerHTML=`<div class="modal-bg"><div class="modal" role="dialog" aria-modal="true" ${ancho?`style="width:min(${ancho}px,100%)"`:""}>${html}</div></div>`; const m=root.querySelector(".modal"); m.insertAdjacentHTML("afterbegin",`<button type="button" class="modalX" data-close aria-label="Cerrar" title="Cerrar">✕</button>`); m.querySelectorAll("[data-close]").forEach(b=>b.onclick=closeModal); bind&&bind(m); }
-function closeModal(){ $("#modalRoot").innerHTML=""; }
+function closeModal(){ $("#modalRoot").innerHTML=""; revisarColaModal(); }
+const COLA_MODAL=[];
+function colaModal(fn){ COLA_MODAL.push({fn,ts:Date.now()}); revisarColaModal(); }
+function revisarColaModal(){ setTimeout(()=>{
+  while(COLA_MODAL.length&&Date.now()-COLA_MODAL[0].ts>15*60e3) COLA_MODAL.shift();
+  if(COLA_MODAL.length&&!$("#modalRoot").innerHTML.trim()) COLA_MODAL.shift().fn(); },150); }
+// abre el trabajo de la agenda ya completo con los datos del pedido
+function abrirTrabajoPedido(ped,agd){
+  const c=S.clientes.find(x=>x.id===ped.clienteId)||{};
+  const det=(ped.items||[]).filter(i=>!/mano de obra|flete|env[ií]o/i.test(i.desc||i.codigo||"")).map(i=>(Number(i.cant)>1?i.cant+" × ":"")+[i.marca,i.desc||i.codigo].filter(Boolean).join(" ")).join(" • ");
+  modalTrabajo({tipo:agd.tipo,fecha:agd.fecha,hora:agd.hora,clienteId:ped.clienteId,direccion:[c.direccion,c.localidad].filter(Boolean).join(", "),mapsUrl:c.mapsUrl||"",telefono:c.telefono||"",
+    descripcion:("Pedido "+pedNum(ped.numero)+(det?": "+det:"")).slice(0,600),pedidoId:ped.id,precio:0});
+  toast("Elegí los instaladores y tocá Guardar para agendarlo");
+}
 
 function confirmar(msg,fn){ modal(`<p style="margin:0">${esc(msg)}</p><div class="row" style="justify-content:flex-end"><button data-close>Cancelar</button><button class="pri" id="cfOk">Confirmar</button></div>`,m=>{ $("#cfOk",m).onclick=()=>{ closeModal(); fn(); }; }); }
 function modalTexto(t,txt){ modal(`<h2>${esc(t)}</h2><textarea rows="12" readonly>${esc(txt)}</textarea><div class="row" style="justify-content:flex-end"><button data-close>Cerrar</button></div>`,m=>{ const ta=m.querySelector("textarea"); ta.focus(); ta.select(); }); }
