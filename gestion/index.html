@@ -1114,7 +1114,7 @@ function resumenMeses(){
   for(;;){ const k=y+"-"+String(m).padStart(2,"0"); out.push({k,...(R[k]||{ventas:0,nPed:0,serv:0,nServ:0,cobrado:0,gastos:0})}); if(k>=hoy) break; m++; if(m>12){ m=1; y++; } }
   return out.reverse();
 }
-function rAdmin(el){
+function rAdmin(el){ setTimeout(()=>{ const b=$("#admDrive",el); if(b) b.onclick=()=>modalDrive(); },0);
   const deudores=S.clientes.map(c=>({c,s:saldoCliente(c.id)})).filter(x=>x.s>0.5).sort((a,b)=>b.s-a.s);
   const deuda=deudores.reduce((a,x)=>a+x.s,0);
   const meses=resumenMeses(); const act=meses[0]; const ant=meses[1];
@@ -1122,7 +1122,7 @@ function rAdmin(el){
   const dif=ant&&tot(ant)>0?Math.round((tot(act)-tot(ant))/tot(ant)*100):null;
   const max=Math.max(1,...meses.map(tot));
   const sum=k=>meses.reduce((a,x)=>a+(k==="tot"?tot(x):x[k]),0);
-  el.innerHTML=`<div class="head"><div><h1>Administración</h1><div class="muted">Cobranzas y ventas · ${esc(nombreMes(act.k))}</div></div></div>
+  el.innerHTML=`<div class="head"><div><h1>Administración</h1><div class="muted">Cobranzas y ventas · ${esc(nombreMes(act.k))}</div></div><div class="row"><button class="sm" id="admDrive">☁️ Google Drive</button></div></div>
   <div class="grid g4">
     <div class="tile alert"><span class="k">A cobrar</span><span class="v">${money(deuda)}</span><span class="s">${deudores.length} cliente${deudores.length===1?"":"s"} con saldo</span></div>
     <div class="tile ok"><span class="k">Ventas de ${esc(MESES[Number(act.k.slice(5))-1])}</span><span class="v">${money(tot(act))}</span><span class="s">Pedidos ${money(act.ventas)} · Servicios ${money(act.serv)}${dif!=null?` · <b style="color:${dif>=0?"var(--good)":"var(--bad)"}">${dif>=0?"▲":"▼"} ${Math.abs(dif)}%</b> vs. mes anterior`:""}</span></div>
@@ -2136,12 +2136,24 @@ function modalRecibo(mv,despues){
       <button id="rcDown">⬇️ Descargar PDF</button>
       ${c.email?`<button id="rcMail">✉️ Enviar por email a ${esc(c.email)}</button>`:""}
     </div>
+    <div id="rcDrive" style="font-size:13.5px"></div>
     <div class="muted" style="font-size:12.5px">En el celular se abre el menú para compartir: elegí WhatsApp y el contacto. En la compu se descarga el PDF y se abre WhatsApp con el mensaje para que adjuntes el archivo.</div>
     <div class="row" style="justify-content:flex-end"><button id="rcListo">Listo</button></div>`,
   m=>{
     const msg=()=>`Hola${c.nombre?" "+String(c.nombre).split(" ")[0]:""}! Te enviamos el recibo N° ${recNum(mv.recibo)} por tu pago de *${money(mv.importe)}* del ${fdate(mv.fecha)}. ¡Muchas gracias! — ${S.cfg.empresa||"JAI Seguridad"}`;
     let listo=null; const armar=()=>listo||(listo=numerarRecibo(mv).then(()=>pdfRecibo(mv)));
-    armar().then(()=>{ const h=m.querySelector("h2"); if(h&&mv.recibo) h.textContent="Recibo "+recNum(mv.recibo)+" · "+(c.nombre||""); }).catch(e=>{ listo=null; console.error(e); toast("No se pudo preparar el recibo: "+(e.message||e)); });
+    const pintarDrive=(estado,extra)=>{ const d=$("#rcDrive",m); if(!d) return;
+      d.innerHTML=estado==="no"?`☁️ <button type="button" class="linkBtn" id="rcDrvCon">Conectar Google Drive</button> <span class="muted">para que los recibos se guarden solos.</span>`
+        :estado==="subiendo"?`<span class="muted">☁️ Guardando en Google Drive…</span>`
+        :estado==="ok"?`☁️ Guardado en Google Drive · <a href="${esc(extra)}" target="_blank" rel="noopener">Abrir</a>`
+        :estado==="error"?`<span style="color:var(--bad)">☁️ No se pudo guardar en Drive: ${esc(extra)}</span> <button type="button" class="linkBtn" id="rcDrvRe">Reintentar</button>`:"";
+      const con=$("#rcDrvCon",m); if(con) con.onclick=()=>modalDrive(()=>modalRecibo(mv,despues));
+      const re=$("#rcDrvRe",m); if(re) re.onclick=()=>aDrive(); };
+    const aDrive=async()=>{ try{ if(mv.drive&&mv.drive.url){ pintarDrive("ok",mv.drive.url); return; }
+        if(!(await driveConectado())){ pintarDrive("no"); return; }
+        pintarDrive("subiendo"); const r=await armar(); const res=await reciboADrive(mv,r);
+        pintarDrive("ok",res.url); }catch(e){ console.error(e); pintarDrive("error",e.message||String(e)); } };
+    armar().then(()=>{ const h=m.querySelector("h2"); if(h&&mv.recibo) h.textContent="Recibo "+recNum(mv.recibo)+" · "+(c.nombre||""); aDrive(); }).catch(e=>{ listo=null; console.error(e); toast("No se pudo preparar el recibo: "+(e.message||e)); });
     const bajar=(blob,archivo)=>{ const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=archivo; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },2000); };
     $("#rcShare",m).onclick=async()=>{ const b=$("#rcShare",m); b.disabled=true; b.textContent="Preparando…";
       try{ const r=await armar(); const f=new File([r.blob],r.archivo,{type:"application/pdf"});
@@ -2149,13 +2161,74 @@ function modalRecibo(mv,despues){
         else { bajar(r.blob,r.archivo); window.open("https://wa.me/"+(waNum(c.telefono)||"")+"?text="+encodeURIComponent(msg()),"_blank"); toast("PDF descargado: adjuntalo en el chat de WhatsApp."); }
       }catch(e){ console.error(e); toast("No se pudo armar el recibo: "+(e.message||e)); }
       b.disabled=false; b.textContent="📲 Enviar por WhatsApp"; };
-    $("#rcDown",m).onclick=async()=>{ try{ const r=await armar(); bajar(r.blob,r.archivo); toast("Recibo descargado"); }catch(e){ toast("No se pudo armar el recibo: "+(e.message||e)); } };
+    $("#rcDown",m).onclick=async()=>{
+      // el selector de carpeta se pide enseguida después del clic, antes de armar el PDF
+      let destino=null; const sugerido=(mv.recibo?"Recibo "+recNum(mv.recibo)+" ":"Recibo ")+String(c.nombre||"").replace(/[\\/:*?"<>|]/g,"").trim()+".pdf";
+      if(S.cfg.pdfElegirCarpeta!==false&&typeof window.showSaveFilePicker==="function"){
+        try{ destino=await window.showSaveFilePicker({suggestedName:sugerido,id:"jai-recibos",startIn:"documents",types:[{description:"PDF",accept:{"application/pdf":[".pdf"]}}]}); }
+        catch(e){ if(e&&e.name==="AbortError") return; destino=null; } }
+      try{ const r=await armar();
+        if(destino){ const w=await destino.createWritable(); await w.write(r.blob); await w.close(); toast("Recibo guardado: "+destino.name); }
+        else { bajar(r.blob,r.archivo); toast("Recibo descargado"); } }
+      catch(e){ toast("No se pudo armar el recibo: "+(e.message||e)); } };
     if($("#rcMail",m)) $("#rcMail",m).onclick=async()=>{ const b=$("#rcMail",m); b.disabled=true; b.textContent="Enviando…";
       try{ const r=await armar(); await enviarMail({to:c.email,subject:"Recibo "+recNum(mv.recibo)+" · "+(S.cfg.empresa||"JAI Seguridad"),text:msg().replace(/\*/g,""),attachments:[{filename:r.archivo,contentBase64:await blobB64(r.blob),contentType:"application/pdf"}]}); toast("Recibo enviado a "+c.email); }
       catch(e){ toast("No se pudo enviar: "+(e.message||e)); }
       b.disabled=false; b.textContent="✉️ Enviar por email a "+c.email; };
     $("#rcListo",m).onclick=()=>{ closeModal(); if(despues) despues(); };
   },460);
+}
+/* ---------- Google Drive (vía Apps Script en la cuenta del dueño) ---------- */
+async function llamarDrive(body){
+  const {data,error}=await window.__sb.functions.invoke("guardar-drive",{body});
+  if(error){ let msg=error.message||String(error); try{ const j=await error.context.json(); if(j&&j.error) msg=j.error; }catch(_){} throw new Error(msg); }
+  return data||{};
+}
+let DRIVE_OK=null;
+async function driveConectado(){ if(DRIVE_OK!==null) return DRIVE_OK; const r=await llamarDrive({accion:"estado"}); DRIVE_OK=!!r.conectado; return DRIVE_OK; }
+// sube el PDF del recibo a «JAI Seguridad / Recibos / año / mes» y lo anota en el movimiento
+async function reciboADrive(mv,r){
+  const f=new Date(mv.fecha); const mes=String(f.getMonth()+1).padStart(2,"0");
+  const res=await llamarDrive({accion:"subir",archivo:r.archivo,base64:await blobB64(r.blob),ruta:["Recibos",String(f.getFullYear()),mes+" - "+MESES[f.getMonth()]]});
+  if(!res.ok) throw new Error(res.error||"error desconocido");
+  mv.drive={url:res.url,id:res.id,ts:new Date().toISOString()};
+  try{ await S.db.doc("movimientos/"+mv.id).update({drive:mv.drive}); }catch(e){ console.error(e); }
+  return res;
+}
+async function modalDrive(alTerminar){
+  modal(`<h2>☁️ Google Drive</h2><div class="muted" id="drvCarg">Revisando la conexión…</div>`,null,620);
+  let st, cod;
+  try{ st=await llamarDrive({accion:"estado"}); cod=st.conectado?null:(await llamarDrive({accion:"script"})).codigo; }
+  catch(e){ modal(`<h2>☁️ Google Drive</h2><div class="banner warn">No se pudo revisar la conexión: ${esc(e.message||e)}</div><div class="row" style="justify-content:flex-end"><button data-close>Cerrar</button></div>`,null,520); return; }
+  DRIVE_OK=!!st.conectado;
+  if(st.conectado){
+    modal(`<h2>☁️ Google Drive conectado</h2>
+      <p style="margin:0">Cada recibo que emitís se guarda solo en tu Drive, en la carpeta <b>JAI Seguridad › Recibos › año › mes</b>. Si volvés a enviar un recibo, no se duplica.</p>
+      <div class="row" style="justify-content:flex-end"><button id="drvOff">Desconectar</button><button class="pri" data-close>Listo</button></div>`,
+    m=>{ $("#drvOff",m).onclick=()=>confirmar("¿Desconectar Google Drive? Los recibos dejan de guardarse solos (los que ya están en Drive no se borran).",async()=>{ try{ await llamarDrive({accion:"desconectar"}); DRIVE_OK=false; toast("Google Drive desconectado"); }catch(e){ toast("No se pudo: "+(e.message||e)); } }); },520);
+    return;
+  }
+  modal(`<h2>☁️ Conectar Google Drive</h2>
+    <p class="muted" style="margin:0;font-size:13.5px">Se hace una sola vez y tarda unos 5 minutos. Después, cada recibo se guarda solo en tu Drive, en <b>JAI Seguridad › Recibos › año › mes</b>.</p>
+    <ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:14px;line-height:1.45">
+      <li>En la compu, entrá a <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener"><b>script.google.com</b></a> con la cuenta de Google donde querés guardar los recibos. Se abre un proyecto nuevo.</li>
+      <li>Borrá todo lo que aparece escrito y pegá este código (tocá <b>Copiar código</b>). Arriba, cambiale el nombre al proyecto por «JAI Recibos» y guardá (💾).
+        <textarea id="drvCod" rows="5" readonly style="margin-top:6px;width:100%;font-family:var(--mono,monospace);font-size:11.5px">${esc(cod)}</textarea>
+        <div class="row" style="margin-top:6px"><button class="sm" id="drvCopy" type="button">📋 Copiar código</button></div></li>
+      <li>Arriba a la derecha tocá <b>Implementar → Nueva implementación</b>. En el engranaje ⚙️ elegí <b>Aplicación web</b>. En «Ejecutar como» dejá <b>Yo</b> y en «Quién tiene acceso» elegí <b>Cualquier usuario</b>. Tocá <b>Implementar</b>.</li>
+      <li>Google te pide <b>Autorizar acceso</b>: elegí tu cuenta. Si aparece «Google no verificó esta app», tocá <b>Configuración avanzada → Ir a JAI Recibos</b> y después <b>Permitir</b>. Es tu propio script: solo puede crear archivos en tu Drive.</li>
+      <li>Copiá la <b>URL de la aplicación web</b> (termina en <code>/exec</code>) y pegala acá:</li>
+    </ol>
+    <label class="f">URL de la aplicación web<input id="drvUrl" placeholder="https://script.google.com/macros/s/…/exec" inputmode="url" autocomplete="off"></label>
+    <div class="row" style="justify-content:flex-end"><button data-close>Cancelar</button><button class="pri" id="drvOk">Conectar y probar</button></div>`,
+  m=>{
+    $("#drvCopy",m).onclick=async()=>{ try{ await navigator.clipboard.writeText(cod); toast("Código copiado"); }catch(_){ const t=$("#drvCod",m); t.focus(); t.select(); toast("Seleccionado: copialo con Ctrl+C"); } };
+    $("#drvOk",m).onclick=async()=>{ const b=$("#drvOk",m); const url=$("#drvUrl",m).value.trim(); if(!url){ toast("Pegá la URL de la aplicación web."); $("#drvUrl",m).focus(); return; }
+      b.disabled=true; b.textContent="Probando…";
+      try{ const r=await llamarDrive({accion:"configurar",url}); if(!r.ok) throw new Error(r.error||"no se pudo conectar");
+        DRIVE_OK=true; closeModal(); toast("¡Google Drive conectado! Ya se creó la carpeta «JAI Seguridad» en tu Drive.",6000); if(alTerminar) setTimeout(alTerminar,200); }
+      catch(e){ toast(e.message||String(e),7000); b.disabled=false; b.textContent="Conectar y probar"; } };
+  },640);
 }
 /* ---------- Cobranza ---------- */
 const diasDesde=f=>f?Math.max(0,Math.floor((Date.now()-new Date(f))/864e5)):0;
