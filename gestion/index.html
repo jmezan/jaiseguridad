@@ -1395,6 +1395,7 @@ async function guardarCot(){
   const ped=id?S.pedidos.find(p=>p.cotizacionId===id&&p.estado!=="cancelado"):null;
   if(ped) data.pedidoId=ped.id;
   if(await write(()=>ref.set({...previo,...data}),"Cotización "+cotNum(data.numero)+" guardada")){
+    cotADrive({...previo,...data,id:ref.id});
     if(ped&&(Math.round(Number(ped.total)||0)!==Math.round(Number(data.total)||0)||JSON.stringify(ped.items||[])!==JSON.stringify(data.items||[]))) await actualizarPedidoDesdeCot(ped,{...previo,...data,id});
     resetCart(); location.hash="cotizaciones";
   }
@@ -1491,7 +1492,7 @@ function tablaCot(arr,archivo){
     <td>${archivo?pillCot(e):`<select class="sm" data-est="${esc(c.id)}" aria-label="Estado">${Object.entries(ESTADOS_COT).filter(([k])=>k!=="vencida"||e==="vencida").map(([k,x])=>`<option value="${k}" ${k===e?"selected":""}>${x[0]}</option>`).join("")}</select>`}</td>
     <td class="num muted">${c.pedidoId||e==="aceptada"?"—":v?fdate(v.toISOString()):"—"}</td>
     <td class="r num">${money(c.total)}</td>
-    <td class="r" style="white-space:nowrap"><button class="sm" data-act="edit" data-id="${esc(c.id)}">Abrir</button> ${(c.items||[]).length?`<button class="sm" data-act="pdf" data-id="${esc(c.id)}">PDF</button> <button class="sm" data-mailcot="${esc(c.id)}" title="Enviar el PDF por email desde info@jaiseguridad.com">Email</button> <button class="sm" data-act="dup" data-id="${esc(c.id)}" title="Hace una copia nueva con los precios de hoy">${archivo?"Reactivar con precios de hoy":"Actualizar precios"}</button>`:""}
+    <td class="r" style="white-space:nowrap">${c.drive&&c.drive.url?`<a class="btn sm ghost" href="${esc(c.drive.url)}" target="_blank" rel="noopener" title="Abrir el PDF guardado en Google Drive">☁️</a> `:""}<button class="sm" data-act="edit" data-id="${esc(c.id)}">Abrir</button> ${(c.items||[]).length?`<button class="sm" data-act="pdf" data-id="${esc(c.id)}">PDF</button> <button class="sm" data-mailcot="${esc(c.id)}" title="Enviar el PDF por email desde info@jaiseguridad.com">Email</button> <button class="sm" data-act="dup" data-id="${esc(c.id)}" title="Hace una copia nueva con los precios de hoy">${archivo?"Reactivar con precios de hoy":"Actualizar precios"}</button>`:""}
       ${archivo?`${e==="rechazada"?`<button class="sm" data-act="reab" data-id="${esc(c.id)}">Volver a pendiente</button>`:""} <button class="ghost sm" data-act="del" data-id="${esc(c.id)}" aria-label="Borrar">✕</button>`
         :c.pedidoId?`<span class="pill p-good">Pedido hecho</span>`:`<button class="sm dark" data-act="ped" data-id="${esc(c.id)}">Pasar a pedido</button>`}</td></tr>`; }).join("")}</tbody></table></div>`;
 }
@@ -2203,13 +2204,14 @@ async function modalDrive(alTerminar){
   DRIVE_OK=!!st.conectado;
   if(st.conectado){
     modal(`<h2>☁️ Google Drive conectado</h2>
-      <p style="margin:0">Cada recibo que emitís se guarda solo en tu Drive, en la carpeta <b>JAI Seguridad › Recibos › año › mes</b>. Si volvés a enviar un recibo, no se duplica.</p>
+      <p style="margin:0">Se guardan solos en tu Drive, dentro de la carpeta <b>JAI Seguridad</b>:</p>
+      <ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.5"><li><b>Recibos › año › mes</b>: cada recibo que emitís.</li><li><b>Cotizaciones › año › mes</b>: cada cotización que guardás. Si la editás, se reemplaza por la versión nueva.</li></ul>
       <div class="row" style="justify-content:flex-end"><button id="drvOff">Desconectar</button><button class="pri" data-close>Listo</button></div>`,
     m=>{ $("#drvOff",m).onclick=()=>confirmar("¿Desconectar Google Drive? Los recibos dejan de guardarse solos (los que ya están en Drive no se borran).",async()=>{ try{ await llamarDrive({accion:"desconectar"}); DRIVE_OK=false; toast("Google Drive desconectado"); }catch(e){ toast("No se pudo: "+(e.message||e)); } }); },520);
     return;
   }
   modal(`<h2>☁️ Conectar Google Drive</h2>
-    <p class="muted" style="margin:0;font-size:13.5px">Se hace una sola vez y tarda unos 5 minutos. Después, cada recibo se guarda solo en tu Drive, en <b>JAI Seguridad › Recibos › año › mes</b>.</p>
+    <p class="muted" style="margin:0;font-size:13.5px">Se hace una sola vez y tarda unos 5 minutos. Después, cada recibo y cada cotización se guardan solos en tu Drive, en <b>JAI Seguridad › Recibos</b> y <b>JAI Seguridad › Cotizaciones</b> (ordenados por año y mes).</p>
     <ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:8px;font-size:14px;line-height:1.45">
       <li>En la compu, entrá a <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener"><b>script.google.com</b></a> con la cuenta de Google donde querés guardar los recibos. Se abre un proyecto nuevo.</li>
       <li>Borrá todo lo que aparece escrito y pegá este código (tocá <b>Copiar código</b>). Arriba, cambiale el nombre al proyecto por «JAI Recibos» y guardá (💾).
@@ -2229,6 +2231,20 @@ async function modalDrive(alTerminar){
         DRIVE_OK=true; closeModal(); toast("¡Google Drive conectado! Ya se creó la carpeta «JAI Seguridad» en tu Drive.",6000); if(alTerminar) setTimeout(alTerminar,200); }
       catch(e){ toast(e.message||String(e),7000); b.disabled=false; b.textContent="Conectar y probar"; } };
   },640);
+}
+// sube el PDF de la cotización a «JAI Seguridad / Cotizaciones / año / mes»; si ya estaba, lo reemplaza
+async function cotADrive(c){
+  try{
+    if(!(c.items||[]).length||!(await driveConectado())) return;
+    const blob=await pdfCot(c,true); if(!blob) return;
+    const f=new Date(c.fecha||Date.now()); const mes=String(f.getMonth()+1).padStart(2,"0");
+    const cli=(S.clientes.find(x=>x.id===c.clienteId)||{}).nombre||c.clienteNombre||"";
+    const archivo=(cotN(c)+" "+cli).replace(/[\\/:*?"<>|]/g,"").replace(/\s+/g," ").trim()+".pdf";
+    const res=await llamarDrive({accion:"subir",archivo,base64:await blobB64(blob),ruta:["Cotizaciones",String(f.getFullYear()),mes+" - "+MESES[f.getMonth()]]});
+    if(!res.ok) throw new Error(res.error||"error desconocido");
+    await S.db.doc("cotizaciones/"+c.id).update({drive:{url:res.url,id:res.id,ts:new Date().toISOString()}});
+    toast("☁️ "+cotN(c)+" guardada en Google Drive");
+  }catch(e){ console.error(e); toast("La cotización se guardó, pero no se pudo subir a Drive: "+(e.message||e),6000); }
 }
 /* ---------- Cobranza ---------- */
 const diasDesde=f=>f?Math.max(0,Math.floor((Date.now()-new Date(f))/864e5)):0;
