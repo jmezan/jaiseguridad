@@ -297,6 +297,8 @@ body.modoTec .app,body.modoTec .tabbar,body.modoTec .sheet{display:none!importan
 #cartPanel #cNotas{width:100%}
 .cart tr.filaNota td{border-top:0}
 .cart tr:has(+ tr.filaNota) td{border-bottom:0}
+@keyframes pulsoBtn{0%,100%{box-shadow:0 0 0 0 rgba(37,211,102,.55)}50%{box-shadow:0 0 0 6px rgba(37,211,102,0)}}
+button.pulso{animation:pulsoBtn 1.2s ease-in-out 3}
 .linkBtn{background:none;border:0;padding:0;color:var(--acc,#1f78c8);cursor:pointer;font-weight:500;text-decoration:underline;text-underline-offset:2px;min-height:0}
 .fotoGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
 .fotoIt{position:relative;display:block;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--bg);border:1px solid var(--line)}
@@ -1662,9 +1664,15 @@ function rArchivo(el){
   const n=k=>all.filter(c=>estEf(c)===k).length;
   el.innerHTML=`<div class="head"><div><h1>Cotizaciones archivadas</h1><div class="muted">Rechazadas y vencidas. Para volver a ofrecerla, «Reactivar con precios de hoy» crea una cotización nueva.</div></div><a href="#cotizaciones"><button>← Cotizaciones activas</button></a></div>
   <div class="row">${[["todas","Todas ("+all.length+")"],["vencida","Vencidas ("+n("vencida")+")"],["rechazada","Rechazadas ("+n("rechazada")+")"]].map(([k,l])=>`<button class="sm ${k===f?"dark":""}" data-f="${k}">${l}</button>`).join("")}</div>
-  <div class="panel">${arr.length?tablaCot(arr,true):`<div class="empty">No hay cotizaciones archivadas.</div>`}</div>`;
+  <div class="row" style="flex-wrap:nowrap"><input type="search" id="axQ" value="${esc(S.archQ||"")}" placeholder="🔎 Buscar por cliente o N° de cotización…" autocomplete="off" style="flex:1;max-width:520px"></div>
+  <div class="panel" id="axPanel"></div>`;
   el.querySelectorAll("[data-f]").forEach(b=>b.onclick=()=>{el.dataset.f=b.dataset.f; render();});
-  bindCotTable(el);
+  const pintarArch=()=>{ const p=$("#axPanel",el); const r=buscarCot(S.archQ); const ids=new Set(arr.map(c=>c.id)); const lista=r?r.filter(c=>ids.has(c.id)):arr;
+    p.innerHTML=lista.length?(r?`<div class="muted" style="font-size:13px;margin-bottom:8px">${lista.length} resultado${lista.length===1?"":"s"}</div>`:"")+tablaCot(lista,true)
+      :`<div class="empty">${r?"No encontré cotizaciones archivadas con «"+esc(S.archQ)+"».":"No hay cotizaciones archivadas."}</div>`;
+    bindCotTable(p); };
+  pintarArch();
+  $("#axQ",el).oninput=e=>{ S.archQ=e.target.value; pintarArch(); };
 }
 
 /* ---------- Gastos de la instalación (por pedido) ---------- */
@@ -2133,12 +2141,13 @@ function modalRecibo(mv,despues){
   modal(`<h2>Recibo${mv.recibo?" "+recNum(mv.recibo):""} · ${esc(c.nombre||"")}</h2>
     <div class="banner info">Pago del ${fdate(mv.fecha)} por <b>${money(mv.importe)}</b>${mv.medio?" · "+esc(mv.medio):""}</div>
     <div style="display:flex;flex-direction:column;gap:8px">
-      <button class="pri" id="rcShare">📲 Enviar por WhatsApp</button>
+      <button class="pri" id="rcLink">📲 Enviar por WhatsApp (con link)</button>
+      ${navigator.canShare?`<button id="rcShare">📎 Compartir el PDF</button>`:""}
       <button id="rcDown">⬇️ Descargar PDF</button>
       ${c.email?`<button id="rcMail">✉️ Enviar por email a ${esc(c.email)}</button>`:""}
     </div>
     <div id="rcDrive" style="font-size:13.5px"></div>
-    <div class="muted" style="font-size:12.5px">En el celular se abre el menú para compartir: elegí WhatsApp y el contacto. En la compu se descarga el PDF y se abre WhatsApp con el mensaje para que adjuntes el archivo.</div>
+    <div class="muted" style="font-size:12.5px">«Enviar por WhatsApp» abre el chat del cliente con el mensaje y un link para ver y descargar el recibo: no hace falta adjuntar nada.</div>
     <div class="row" style="justify-content:flex-end"><button id="rcListo">Listo</button></div>`,
   m=>{
     const msg=()=>`Hola${c.nombre?" "+String(c.nombre).split(" ")[0]:""}! Te enviamos el recibo N° ${recNum(mv.recibo)} por tu pago de *${money(mv.importe)}* del ${fdate(mv.fecha)}. ¡Muchas gracias! — ${S.cfg.empresa||"JAI Seguridad"}`;
@@ -2154,14 +2163,23 @@ function modalRecibo(mv,despues){
         if(!(await driveConectado())){ pintarDrive("no"); return; }
         pintarDrive("subiendo"); const r=await armar(); const res=await reciboADrive(mv,r);
         pintarDrive("ok",res.url); }catch(e){ console.error(e); pintarDrive("error",e.message||String(e)); } };
-    armar().then(()=>{ const h=m.querySelector("h2"); if(h&&mv.recibo) h.textContent="Recibo "+recNum(mv.recibo)+" · "+(c.nombre||""); aDrive(); }).catch(e=>{ listo=null; console.error(e); toast("No se pudo preparar el recibo: "+(e.message||e)); });
+    let linkP=null, linkUrl=mv.link&&mv.link.url||null;
+    const prepLink=()=>linkP||(linkP=armar().then(r=>linkRecibo(mv,r)).then(u=>(linkUrl=u)).catch(e=>{ linkP=null; throw e; }));
+    const msgLink=u=>`Hola${c.nombre?" "+String(c.nombre).split(" ")[0]:""}! Te enviamos el recibo N° ${recNum(mv.recibo)} por tu pago de *${money(mv.importe)}* del ${fdate(mv.fecha)}.\n\n📄 Podés verlo y descargarlo acá:\n${u}\n\n¡Muchas gracias! — ${S.cfg.empresa||"JAI Seguridad"}`;
+    const abrirWa=u=>window.open("https://wa.me/"+(waNum(c.telefono)||"")+"?text="+encodeURIComponent(msgLink(u)),"_blank");
+    $("#rcLink",m).onclick=async()=>{ const b=$("#rcLink",m);
+      if(linkUrl){ abrirWa(linkUrl); return; }   // listo: se abre en el mismo toque
+      b.disabled=true; b.textContent="Preparando el link…";
+      try{ await prepLink(); b.disabled=false; b.textContent="📲 Abrir WhatsApp"; b.classList.add("pulso"); toast("Link listo: tocá «Abrir WhatsApp»"); }
+      catch(e){ console.error(e); toast("No se pudo crear el link: "+(e.message||e)); b.disabled=false; b.textContent="📲 Enviar por WhatsApp (con link)"; } };
+    armar().then(()=>{ const h=m.querySelector("h2"); if(h&&mv.recibo) h.textContent="Recibo "+recNum(mv.recibo)+" · "+(c.nombre||""); aDrive(); prepLink().catch(()=>{}); }).catch(e=>{ listo=null; console.error(e); toast("No se pudo preparar el recibo: "+(e.message||e)); });
     const bajar=(blob,archivo)=>{ const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download=archivo; document.body.appendChild(a); a.click(); setTimeout(()=>{ URL.revokeObjectURL(a.href); a.remove(); },2000); };
-    $("#rcShare",m).onclick=async()=>{ const b=$("#rcShare",m); b.disabled=true; b.textContent="Preparando…";
+    if($("#rcShare",m)) $("#rcShare",m).onclick=async()=>{ const b=$("#rcShare",m); b.disabled=true; b.textContent="Preparando…";
       try{ const r=await armar(); const f=new File([r.blob],r.archivo,{type:"application/pdf"});
         if(navigator.canShare&&navigator.canShare({files:[f]})){ try{ await navigator.share({files:[f],text:msg()}); }catch(e){ if(e&&e.name!=="AbortError") throw e; } }
-        else { bajar(r.blob,r.archivo); window.open("https://wa.me/"+(waNum(c.telefono)||"")+"?text="+encodeURIComponent(msg()),"_blank"); toast("PDF descargado: adjuntalo en el chat de WhatsApp."); }
+        else { await guardarPdfElegido(r.blob,r.archivo); }
       }catch(e){ console.error(e); toast("No se pudo armar el recibo: "+(e.message||e)); }
-      b.disabled=false; b.textContent="📲 Enviar por WhatsApp"; };
+      b.disabled=false; b.textContent="📎 Compartir el PDF"; };
     $("#rcDown",m).onclick=async()=>{
       // el selector de carpeta se pide enseguida después del clic, antes de armar el PDF
       let destino=null; const sugerido=(mv.recibo?"Recibo "+recNum(mv.recibo)+" ":"Recibo ")+String(c.nombre||"").replace(/[\\/:*?"<>|]/g,"").trim()+".pdf";
@@ -2170,7 +2188,7 @@ function modalRecibo(mv,despues){
         catch(e){ if(e&&e.name==="AbortError") return; destino=null; } }
       try{ const r=await armar();
         if(destino){ const w=await destino.createWritable(); await w.write(r.blob); await w.close(); toast("Recibo guardado: "+destino.name); }
-        else { bajar(r.blob,r.archivo); toast("Recibo descargado"); } }
+        else { bajar(r.blob,r.archivo); avisoCarpeta(); } }
       catch(e){ toast("No se pudo armar el recibo: "+(e.message||e)); } };
     if($("#rcMail",m)) $("#rcMail",m).onclick=async()=>{ const b=$("#rcMail",m); b.disabled=true; b.textContent="Enviando…";
       try{ const r=await armar(); await enviarMail({to:c.email,subject:"Recibo "+recNum(mv.recibo)+" · "+(S.cfg.empresa||"JAI Seguridad"),text:msg().replace(/\*/g,""),attachments:[{filename:r.archivo,contentBase64:await blobB64(r.blob),contentType:"application/pdf"}]}); toast("Recibo enviado a "+c.email); }
@@ -2245,6 +2263,29 @@ async function cotADrive(c){
     await S.db.doc("cotizaciones/"+c.id).update({drive:{url:res.url,id:res.id,ts:new Date().toISOString()}});
     toast("☁️ "+cotN(c)+" guardada en Google Drive");
   }catch(e){ console.error(e); toast("La cotización se guardó, pero no se pudo subir a Drive: "+(e.message||e),6000); }
+}
+// sube el PDF a un lugar público con un código al azar en la dirección; el link se reutiliza al reenviar
+async function linkRecibo(mv,r){
+  if(mv.link&&mv.link.url) return mv.link.url;
+  const sbc=window.__sb; const tok=Array.from(crypto.getRandomValues(new Uint8Array(12)),b=>b.toString(16).padStart(2,"0")).join("");
+  const path=tok+"/Recibo-"+recNum(mv.recibo)+".pdf";
+  const {error}=await sbc.storage.from("recibos").upload(path,r.blob,{contentType:"application/pdf",upsert:true}); if(error) throw error;
+  const url=sbc.storage.from("recibos").getPublicUrl(path).data.publicUrl;
+  mv.link={url,path,ts:new Date().toISOString()};
+  try{ await S.db.doc("movimientos/"+mv.id).update({link:mv.link}); }catch(e){ console.error(e); }
+  return url;
+}
+// guardar un PDF eligiendo la carpeta (Chrome/Edge en la compu); en los demás, descarga normal
+async function guardarPdfElegido(blob,archivo){
+  if(S.cfg.pdfElegirCarpeta!==false&&typeof window.showSaveFilePicker==="function"){
+    try{ const h=await window.showSaveFilePicker({suggestedName:archivo,id:"jai-recibos",startIn:"documents",types:[{description:"PDF",accept:{"application/pdf":[".pdf"]}}]});
+      const w=await h.createWritable(); await w.write(blob); await w.close(); toast("Guardado: "+h.name); return; }
+    catch(e){ if(e&&e.name==="AbortError") return; } }
+  bajarBlob(blob,archivo); avisoCarpeta();
+}
+function avisoCarpeta(){
+  if(typeof window.showSaveFilePicker==="function"||/Android|iPhone|iPad/i.test(navigator.userAgent)){ toast("Recibo descargado"); return; }
+  toast("Se guardó en Descargas. Este navegador no deja elegir la carpeta: con Google Chrome o Microsoft Edge te pregunta dónde guardarlo.",7000);
 }
 /* ---------- Cobranza ---------- */
 const diasDesde=f=>f?Math.max(0,Math.floor((Date.now()-new Date(f))/864e5)):0;
