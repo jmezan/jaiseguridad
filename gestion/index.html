@@ -299,6 +299,10 @@ body.modoTec .app,body.modoTec .tabbar,body.modoTec .sheet{display:none!importan
 .cart tr:has(+ tr.filaNota) td{border-bottom:0}
 @keyframes pulsoBtn{0%,100%{box-shadow:0 0 0 0 rgba(37,211,102,.55)}50%{box-shadow:0 0 0 6px rgba(37,211,102,0)}}
 button.pulso{animation:pulsoBtn 1.2s ease-in-out 3}
+.pagoTot{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:10px;cursor:pointer;background:var(--bg)}
+.pagoTot input{width:auto;margin-top:3px}
+.pagoTot:has(input:checked){border-color:var(--ok,#16a34a);background:rgba(22,163,74,.08)}
+.pagoTot.off{opacity:.55;cursor:default}
 .linkBtn{background:none;border:0;padding:0;color:var(--acc,#1f78c8);cursor:pointer;font-weight:500;text-decoration:underline;text-underline-offset:2px;min-height:0}
 .fotoGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
 .fotoIt{position:relative;display:block;aspect-ratio:1;border-radius:10px;overflow:hidden;background:var(--bg);border:1px solid var(--line)}
@@ -2908,11 +2912,24 @@ function modalMov(c,tipo,pre){
       ${tipo==="pago"?`<label class="f">Medio<select id="mmM"><option>Efectivo</option><option>Transferencia</option><option>Mercado Pago</option><option>Cheque</option><option>Tarjeta</option></select></label>`:""}
       <label class="f ${tipo==="pago"?"":"full"}">Concepto<input id="mmC" value="${tipo==="pago"?"Pago":"Servicio de instalación"}"></label>
     </div>
+    ${tipo==="pago"?`<label class="pagoTot" id="mmTotL"><input type="checkbox" id="mmTot"><span><b>Pago total de la deuda</b><span class="muted" id="mmTotTxt" style="display:block;font-size:12.5px"></span></span></label>`:""}
     <div class="row" style="justify-content:flex-end"><button data-close>Cancelar</button><button class="pri" id="mmOk">Guardar</button></div>`,
   m=>{ $("#mmI",m).focus();
-    const elegir=()=>{ const sel=$("#mmRef",m); if(!sel) return; const r=refs.find(x=>x.v===sel.value);
-      $("#mmC",m).value=r?r.concepto:"Pago"; if(r&&r.resta>0&&!$("#mmI",m).value) $("#mmI",m).placeholder="Resta "+money(r.resta); };
+    // lo que falta pagar: del pedido/cotización elegido, o de toda la cuenta corriente
+    const refSel=()=>{ const sel=$("#mmRef",m); return sel?refs.find(x=>x.v===sel.value):null; };
+    const pendiente=()=>{ const r=refSel(); return Math.max(0,Math.round(r?r.resta:saldoCliente(c.id))); };
+    const pintarTot=()=>{ const ck=$("#mmTot",m); if(!ck) return; const p=pendiente(), r=refSel();
+      ck.disabled=p<=0; $("#mmTotL",m).classList.toggle("off",p<=0);
+      $("#mmTotTxt",m).textContent=p<=0?(r?"Este pedido ya está pagado.":"El cliente no tiene deuda pendiente."):"Completa "+money(p)+" ("+(r?"lo que resta de "+r.l.split(" · ")[0]:"saldo de la cuenta corriente")+")";
+      if(p<=0) ck.checked=false;
+      if(ck.checked){ $("#mmI",m).value=p; const cpt=$("#mmC",m); if(!r&&(cpt.value==="Pago"||!cpt.value.trim())) cpt.value="Pago total de la deuda"; } };
+    const elegir=()=>{ const r=refSel(); if(!$("#mmRef",m)) return;
+      $("#mmC",m).value=r?r.concepto:"Pago"; if(r&&r.resta>0&&!$("#mmI",m).value) $("#mmI",m).placeholder="Resta "+money(r.resta); pintarTot(); };
     if($("#mmRef",m)){ $("#mmRef",m).onchange=elegir; if(pre.ref) elegir(); }
+    if($("#mmTot",m)){
+      $("#mmTot",m).onchange=e=>{ if(e.target.checked) pintarTot(); else { if(Number($("#mmI",m).value)===pendiente()) $("#mmI",m).value=""; if($("#mmC",m).value==="Pago total de la deuda") $("#mmC",m).value="Pago"; $("#mmI",m).focus(); } };
+      $("#mmI",m).addEventListener("input",()=>{ if($("#mmTot",m).checked&&Number($("#mmI",m).value)!==pendiente()) $("#mmTot",m).checked=false; });
+      pintarTot(); }
     $("#mmOk",m).onclick=async()=>{
     const importe=Math.round(Number($("#mmI",m).value)||0); if(importe<=0){ toast("Ingresá un importe mayor a cero."); return; }
     const data={clienteId:c.id,fecha:new Date($("#mmF",m).value+"T12:00:00").toISOString(),tipo,concepto:$("#mmC",m).value.trim()||(tipo==="pago"?"Pago":"Cargo"),importe};
