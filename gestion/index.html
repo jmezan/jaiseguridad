@@ -2198,7 +2198,12 @@ function modalRecibo(mv,despues){
   },460);
 }
 /* ---------- Google Drive (vía Apps Script en la cuenta del dueño) ---------- */
+// carpeta de Drive elegida (si no hay, se usa «JAI Seguridad» en la raíz)
+const carpetaDrive=()=>String(S.cfg.driveCarpeta||"").trim()||undefined;
+const CARPETA_RECIBOS=()=>String(S.cfg.driveRecibos||"RECIBOS DE PAGO");
+const mesCarpeta=f=>f.getFullYear()+"-"+String(f.getMonth()+1).padStart(2,"0")+" "+MESES[f.getMonth()].charAt(0).toUpperCase()+MESES[f.getMonth()].slice(1);
 async function llamarDrive(body){
+  if(carpetaDrive()&&body&&!body.base) body={...body,base:carpetaDrive()};
   const {data,error}=await window.__sb.functions.invoke("guardar-drive",{body});
   if(error){ let msg=error.message||String(error); try{ const j=await error.context.json(); if(j&&j.error) msg=j.error; }catch(_){} throw new Error(msg); }
   return data||{};
@@ -2207,8 +2212,9 @@ let DRIVE_OK=null;
 async function driveConectado(){ if(DRIVE_OK!==null) return DRIVE_OK; const r=await llamarDrive({accion:"estado"}); DRIVE_OK=!!r.conectado; return DRIVE_OK; }
 // sube el PDF del recibo a «JAI Seguridad / Recibos / año / mes» y lo anota en el movimiento
 async function reciboADrive(mv,r){
-  const f=new Date(mv.fecha); const mes=String(f.getMonth()+1).padStart(2,"0");
-  const res=await llamarDrive({accion:"subir",archivo:r.archivo,base64:await blobB64(r.blob),ruta:["Recibos",String(f.getFullYear()),mes+" - "+MESES[f.getMonth()]]});
+  const f=new Date(mv.fecha);
+  const ruta=carpetaDrive()?[CARPETA_RECIBOS()]:["Recibos",String(f.getFullYear()),mesCarpeta(f)];
+  const res=await llamarDrive({accion:"subir",archivo:r.archivo,base64:await blobB64(r.blob),ruta});
   if(!res.ok) throw new Error(res.error||"error desconocido");
   mv.drive={url:res.url,id:res.id,ts:new Date().toISOString()};
   try{ await S.db.doc("movimientos/"+mv.id).update({drive:mv.drive}); }catch(e){ console.error(e); }
@@ -2217,15 +2223,26 @@ async function reciboADrive(mv,r){
 async function modalDrive(alTerminar){
   modal(`<h2>☁️ Google Drive</h2><div class="muted" id="drvCarg">Revisando la conexión…</div>`,null,620);
   let st, cod;
-  try{ st=await llamarDrive({accion:"estado"}); cod=st.conectado?null:(await llamarDrive({accion:"script"})).codigo; }
+  try{ st=await llamarDrive({accion:"estado"}); cod=st.conectado?null:(await llamarDrive({accion:"script"})).codigo;
+    if(st.conectado&&carpetaDrive()){ try{ const p=await llamarDrive({accion:"probar"}); if(p.ok) st.nombre=p.nombre; }catch(_){} } }
   catch(e){ modal(`<h2>☁️ Google Drive</h2><div class="banner warn">No se pudo revisar la conexión: ${esc(e.message||e)}</div><div class="row" style="justify-content:flex-end"><button data-close>Cerrar</button></div>`,null,520); return; }
   DRIVE_OK=!!st.conectado;
   if(st.conectado){
     modal(`<h2>☁️ Google Drive conectado</h2>
-      <p style="margin:0">Se guardan solos en tu Drive, dentro de la carpeta <b>JAI Seguridad</b>:</p>
-      <ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.5"><li><b>Recibos › año › mes</b>: cada recibo que emitís.</li><li><b>Cotizaciones › año › mes</b>: cada cotización que guardás. Si la editás, se reemplaza por la versión nueva.</li></ul>
+      ${carpetaDrive()?`<p style="margin:0">Se guardan solos en tu carpeta de Drive${st.nombre?` <b>${esc(st.nombre)}</b>`:""}:</p>
+      <ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.5"><li><b>Cotizaciones</b>: en una carpeta por mes (por ejemplo «${esc(mesCarpeta(new Date()))}»). Si la editás, se reemplaza por la versión nueva.</li><li><b>Recibos</b>: en la carpeta «${esc(CARPETA_RECIBOS())}».</li></ul>`
+      :`<p style="margin:0">Se guardan solos en tu Drive, dentro de la carpeta <b>JAI Seguridad</b>:</p>
+      <ul style="margin:0;padding-left:20px;font-size:14px;line-height:1.5"><li><b>Recibos › año › mes</b>: cada recibo que emitís.</li><li><b>Cotizaciones › año › mes</b>: cada cotización que guardás. Si la editás, se reemplaza por la versión nueva.</li></ul>`}
+      <label class="f">Carpeta de Drive donde se guardan (pegá el link de la carpeta; vacío = «JAI Seguridad»)<input id="drvCarp" value="${esc(S.cfg.driveCarpeta?"https://drive.google.com/drive/folders/"+S.cfg.driveCarpeta:"")}" placeholder="https://drive.google.com/drive/folders/…"></label>
+      <div class="row" style="justify-content:flex-end"><button class="sm" id="drvCarpOk">Guardar carpeta</button></div>
       <div class="row" style="justify-content:flex-end"><button id="drvOff">Desconectar</button><button class="pri" data-close>Listo</button></div>`,
-    m=>{ $("#drvOff",m).onclick=()=>confirmar("¿Desconectar Google Drive? Los recibos dejan de guardarse solos (los que ya están en Drive no se borran).",async()=>{ try{ await llamarDrive({accion:"desconectar"}); DRIVE_OK=false; toast("Google Drive desconectado"); }catch(e){ toast("No se pudo: "+(e.message||e)); } }); },520);
+    m=>{ $("#drvCarpOk",m).onclick=async()=>{ const v=$("#drvCarp",m).value.trim(); const id=(v.match(/[-\w]{25,}/)||[""])[0];
+        if(v&&!id){ toast("No reconozco ese link de carpeta. Abrí la carpeta en Drive y copiá el link de la barra de direcciones."); return; }
+        const b=$("#drvCarpOk",m); b.disabled=true; b.textContent="Probando…";
+        try{ if(id){ const r=await llamarDrive({accion:"probar",base:id}); if(!r.ok) throw new Error(r.error||"sin acceso"); }
+          await S.db.doc("config/general").update({driveCarpeta:id}); S.cfg.driveCarpeta=id; toast(id?"Listo: se guardan en esa carpeta":"Listo: se guardan en «JAI Seguridad»"); modalDrive(); }
+        catch(e){ toast(e.message||String(e),7000); b.disabled=false; b.textContent="Guardar carpeta"; } };
+      $("#drvOff",m).onclick=()=>confirmar("¿Desconectar Google Drive? Los recibos dejan de guardarse solos (los que ya están en Drive no se borran).",async()=>{ try{ await llamarDrive({accion:"desconectar"}); DRIVE_OK=false; toast("Google Drive desconectado"); }catch(e){ toast("No se pudo: "+(e.message||e)); } }); },520);
     return;
   }
   modal(`<h2>☁️ Conectar Google Drive</h2>
@@ -2255,10 +2272,10 @@ async function cotADrive(c){
   try{
     if(!(c.items||[]).length||!(await driveConectado())) return;
     const blob=await pdfCot(c,true); if(!blob) return;
-    const f=new Date(c.fecha||Date.now()); const mes=String(f.getMonth()+1).padStart(2,"0");
+    const f=new Date(c.fecha||Date.now());
     const cli=(S.clientes.find(x=>x.id===c.clienteId)||{}).nombre||c.clienteNombre||"";
     const archivo=(cotN(c)+" "+cli).replace(/[\\/:*?"<>|]/g,"").replace(/\s+/g," ").trim()+".pdf";
-    const res=await llamarDrive({accion:"subir",archivo,base64:await blobB64(blob),ruta:["Cotizaciones",String(f.getFullYear()),mes+" - "+MESES[f.getMonth()]]});
+    const res=await llamarDrive({accion:"subir",archivo,base64:await blobB64(blob),ruta:carpetaDrive()?[mesCarpeta(f)]:["Cotizaciones",String(f.getFullYear()),mesCarpeta(f)]});
     if(!res.ok) throw new Error(res.error||"error desconocido");
     await S.db.doc("cotizaciones/"+c.id).update({drive:{url:res.url,id:res.id,ts:new Date().toISOString()}});
     toast("☁️ "+cotN(c)+" guardada en Google Drive");
