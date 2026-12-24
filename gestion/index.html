@@ -2147,7 +2147,7 @@ function modalRecibo(mv,despues){
       ${c.email?`<button id="rcMail">✉️ Enviar por email a ${esc(c.email)}</button>`:""}
     </div>
     <div id="rcDrive" style="font-size:13.5px"></div>
-    <div class="muted" style="font-size:12.5px">«Enviar por WhatsApp» abre el chat del cliente con el mensaje y un link para ver y descargar el recibo: no hace falta adjuntar nada.</div>
+    <div class="muted" style="font-size:12.5px">«Enviar por WhatsApp» abre el chat del cliente con el mensaje y el link del recibo en tu Google Drive para verlo y descargarlo: no hace falta adjuntar nada.</div>
     <div class="row" style="justify-content:flex-end"><button id="rcListo">Listo</button></div>`,
   m=>{
     const msg=()=>`Hola${c.nombre?" "+String(c.nombre).split(" ")[0]:""}! Te enviamos el recibo N° ${recNum(mv.recibo)} por tu pago de *${money(mv.importe)}* del ${fdate(mv.fecha)}. ¡Muchas gracias! — ${S.cfg.empresa||"JAI Seguridad"}`;
@@ -2159,12 +2159,15 @@ function modalRecibo(mv,despues){
         :estado==="error"?`<span style="color:var(--bad)">☁️ No se pudo guardar en Drive: ${esc(extra)}</span> <button type="button" class="linkBtn" id="rcDrvRe">Reintentar</button>`:"";
       const con=$("#rcDrvCon",m); if(con) con.onclick=()=>modalDrive(()=>modalRecibo(mv,despues));
       const re=$("#rcDrvRe",m); if(re) re.onclick=()=>aDrive(); };
-    const aDrive=async()=>{ try{ if(mv.drive&&mv.drive.url){ pintarDrive("ok",mv.drive.url); return; }
+    const aDrive=async()=>{ try{ if(mv.drive&&mv.drive.url&&mv.drive.publico){ pintarDrive("ok",mv.drive.url); return; }
         if(!(await driveConectado())){ pintarDrive("no"); return; }
         pintarDrive("subiendo"); const r=await armar(); const res=await reciboADrive(mv,r);
         pintarDrive("ok",res.url); }catch(e){ console.error(e); pintarDrive("error",e.message||String(e)); } };
-    let linkP=null, linkUrl=mv.link&&mv.link.url||null;
-    const prepLink=()=>linkP||(linkP=armar().then(r=>linkRecibo(mv,r)).then(u=>(linkUrl=u)).catch(e=>{ linkP=null; throw e; }));
+    let linkP=null, linkUrl=(mv.drive&&mv.drive.publico&&mv.drive.url)||null;
+    const prepLink=()=>linkP||(linkP=(async()=>{ const r=await armar();
+        let conDrive=false; try{ conDrive=await driveConectado(); }catch(_){}
+        if(conDrive){ try{ const res=await reciboADrive(mv,r); if(res&&res.url) return (linkUrl=res.url); }catch(e){ console.error("Drive:",e); } }
+        return (linkUrl=await linkRecibo(mv,r)); })().catch(e=>{ linkP=null; throw e; }));
     const msgLink=u=>`Hola${c.nombre?" "+String(c.nombre).split(" ")[0]:""}! Te enviamos el recibo N° ${recNum(mv.recibo)} por tu pago de *${money(mv.importe)}* del ${fdate(mv.fecha)}.\n\n📄 Podés verlo y descargarlo acá:\n${u}\n\n¡Muchas gracias! — ${S.cfg.empresa||"JAI Seguridad"}`;
     const abrirWa=u=>window.open("https://wa.me/"+(waNum(c.telefono)||"")+"?text="+encodeURIComponent(msgLink(u)),"_blank");
     $("#rcLink",m).onclick=async()=>{ const b=$("#rcLink",m);
@@ -2211,12 +2214,18 @@ async function llamarDrive(body){
 let DRIVE_OK=null;
 async function driveConectado(){ if(DRIVE_OK!==null) return DRIVE_OK; const r=await llamarDrive({accion:"estado"}); DRIVE_OK=!!r.conectado; return DRIVE_OK; }
 // sube el PDF del recibo a «JAI Seguridad / Recibos / año / mes» y lo anota en el movimiento
-async function reciboADrive(mv,r){
+const SUBIDAS_REC=new Map();
+function reciboADrive(mv,r){
+  if(mv.drive&&mv.drive.publico&&mv.drive.url) return Promise.resolve({ok:true,url:mv.drive.url,id:mv.drive.id});
+  if(!SUBIDAS_REC.has(mv.id)) SUBIDAS_REC.set(mv.id,subirReciboDrive(mv,r).finally(()=>SUBIDAS_REC.delete(mv.id)));
+  return SUBIDAS_REC.get(mv.id);
+}
+async function subirReciboDrive(mv,r){
   const f=new Date(mv.fecha);
   const ruta=carpetaDrive()?[CARPETA_RECIBOS()]:["Recibos",String(f.getFullYear()),mesCarpeta(f)];
-  const res=await llamarDrive({accion:"subir",archivo:r.archivo,base64:await blobB64(r.blob),ruta});
+  const res=await llamarDrive({accion:"subir",archivo:r.archivo,base64:await blobB64(r.blob),ruta,publico:true});
   if(!res.ok) throw new Error(res.error||"error desconocido");
-  mv.drive={url:res.url,id:res.id,ts:new Date().toISOString()};
+  mv.drive={url:res.url,id:res.id,ts:new Date().toISOString(),publico:true};
   try{ await S.db.doc("movimientos/"+mv.id).update({drive:mv.drive}); }catch(e){ console.error(e); }
   return res;
 }
